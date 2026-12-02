@@ -48,6 +48,11 @@ Scraping, LLM, geocoding, maps, tags, real auth, real screens.
 - No secret-like strings committed; `Secrets.swift` holds placeholders and is overwritten in CI.
 - Swift/Xcode checks cannot run on this Windows machine; CI (`swift test` + `xcodebuild`) is the first real verification.
 
+### CI history
+
+- 2026-12-02: macOS runner provisioning issue — first job cancelled after ~15 min with no runner (GitHub Actions incident + known macOS queue bug).
+- 2026-12-02: `swift test` failed — ambiguous `SharePayload` init (both initializers had all-defaulted parameters). Fixed by making `urlString` required.
+
 ### Next
 
 1. User: init/push the public repo, set up Supabase + secrets, install Sideloadly/iTunes, enable Developer Mode.

@@ -9,7 +9,7 @@ public struct SharePayload: Equatable, Sendable {
         self.text = text
     }
 
-    public init(urlString: String? = nil, text: String? = nil) {
+    public init(urlString: String?, text: String? = nil) {
         self.url = urlString.flatMap {
             URL(string: $0.trimmingCharacters(in: .whitespacesAndNewlines))
         }
