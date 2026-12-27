@@ -1,0 +1,44 @@
+{
+  "id": "audio-only",
+  "title": "Restaurant only named in audio",
+  "description": "There is no useful caption text; mock audio transcript evidence supplies the name and a mock lookup supplies the address.",
+  "payload": {
+    "url": "https://www.instagram.com/p/fixture-audio-only/",
+    "media": [
+      {
+        "kind": "audio",
+        "fixtureAssetId": "clip.wav",
+        "label": "Fixture audio clip"
+      }
+    ]
+  },
+  "payloadTypes": ["url", "audio"],
+  "evidenceProfile": ["audio"],
+  "evidenceItems": [
+    {
+      "type": "audio",
+      "summary": "Mock transcript names Prince Street Pizza.",
+      "text": "We are at Prince Street Pizza on Prince Street.",
+      "fixtureAssetId": "clip.wav"
+    }
+  ],
+  "media": [
+    {
+      "assetId": "clip.wav",
+      "kind": "audio",
+      "url": "/v1/fixtures/audio-only/media/clip.wav",
+      "label": "Fixture audio clip"
+    }
+  ],
+  "expectedExtraction": {
+    "restaurantName": "Prince Street Pizza",
+    "address": "27 Prince St, New York, NY 10012",
+    "evidenceTypeUsed": "audio"
+  },
+  "expectedPin": {
+    "label": "Prince Street Pizza",
+    "address": "27 Prince St, New York, NY 10012",
+    "latitude": 40.7233,
+    "longitude": -73.9947
+  }
+}

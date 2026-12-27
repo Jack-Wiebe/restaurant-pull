@@ -1,0 +1,36 @@
+{
+  "id": "linked-profile",
+  "title": "Address on linked restaurant profile",
+  "description": "Caption names the restaurant and links its profile; the address is pulled from the linked profile page.",
+  "payload": {
+    "url": "https://www.instagram.com/p/fixture-linked-profile/",
+    "text": "Trying Via Carota tonight — profile linked: https://example.com/profiles/via-carota"
+  },
+  "payloadTypes": ["url", "text"],
+  "evidenceProfile": ["caption", "linked_profile"],
+  "evidenceItems": [
+    {
+      "type": "caption",
+      "summary": "Caption names Via Carota and links its profile.",
+      "text": "Trying Via Carota tonight — profile linked: https://example.com/profiles/via-carota"
+    },
+    {
+      "type": "linked_profile",
+      "summary": "Linked profile lists Via Carota's street address.",
+      "text": "Via Carota — 51 Grove St, New York, NY 10014",
+      "sourceUrl": "https://example.com/profiles/via-carota"
+    }
+  ],
+  "media": [],
+  "expectedExtraction": {
+    "restaurantName": "Via Carota",
+    "address": "51 Grove St, New York, NY 10014",
+    "evidenceTypeUsed": "linked_profile"
+  },
+  "expectedPin": {
+    "label": "Via Carota",
+    "address": "51 Grove St, New York, NY 10014",
+    "latitude": 40.73163,
+    "longitude": -74.00474
+  }
+}

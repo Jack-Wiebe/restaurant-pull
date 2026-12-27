@@ -1,0 +1,186 @@
+"use client";
+
+import { useEffect, useState, type ComponentType } from "react";
+import {
+  defaultApiClient,
+  type ApiClient,
+  type CreateSubmissionRequest,
+  type Fixture,
+  type Submission,
+} from "@/lib/api/client";
+import { pinsFromSubmissions } from "@/lib/map/pins";
+import { MapPanel, type MapComponentProps } from "./MapPanel";
+import { SimulatorForm } from "./SimulatorForm";
+import { SubmissionDetail } from "./SubmissionDetail";
+
+interface TestBenchProps {
+  api?: ApiClient;
+  MapComponent?: ComponentType<MapComponentProps>;
+}
+
+export function TestBench({
+  api = defaultApiClient,
+  MapComponent = MapPanel,
+}: TestBenchProps) {
+  const [fixtures, setFixtures] = useState<Fixture[]>([]);
+  const [submissions, setSubmissions] = useState<Submission[]>([]);
+  const [selectedFixtureId, setSelectedFixtureId] = useState<string>("");
+  const [currentSubmission, setCurrentSubmission] = useState<Submission | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function load() {
+      try {
+        const [fixtureList, submissionList] = await Promise.all([
+          api.listFixtures(),
+          api.listSubmissions(),
+        ]);
+        if (cancelled) return;
+        setFixtures(fixtureList);
+        setSubmissions(submissionList);
+        setSelectedFixtureId((current) => current || fixtureList[0]?.id || "");
+        setCurrentSubmission(submissionList[0] ?? null);
+        setLoadError(null);
+      } catch (error) {
+        if (cancelled) return;
+        setLoadError(
+          error instanceof Error ? error.message : "Unable to load test bench data.",
+        );
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [api]);
+
+  const selectedFixture = fixtures.find((fixture) => fixture.id === selectedFixtureId);
+  const pins = pinsFromSubmissions(submissions);
+
+  async function handleSubmit(request: CreateSubmissionRequest) {
+    setSubmitting(true);
+    setSubmitError(null);
+    try {
+      const created = await api.createSubmission(request);
+      setCurrentSubmission(created);
+      setSubmissions((current) => [created, ...current]);
+    } catch (error) {
+      setSubmitError(
+        error instanceof Error ? error.message : "Unable to submit share.",
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  if (loading) {
+    return <p className="status-message">Loading fixtures and submissions…</p>;
+  }
+
+  if (loadError) {
+    return (
+      <p className="error status-message" role="alert">
+        {loadError}
+      </p>
+    );
+  }
+
+  if (!selectedFixture) {
+    return (
+      <p className="error status-message" role="alert">
+        No fixtures were returned by the API.
+      </p>
+    );
+  }
+
+  return (
+    <div className="test-bench">
+      <header className="page-header">
+        <p className="eyebrow">Local share-flow test bench</p>
+        <h1>Restaurant Pull</h1>
+        <p className="subtitle">
+          Simulate sending a post from a source app, inspect the two-axis
+          classification, and follow mock extraction through to a map pin. No
+          real scraping, OCR, transcription, or geocoding runs here.
+        </p>
+      </header>
+
+      <div className="bench-grid">
+        <section aria-labelledby="simulator-heading">
+          <h2 id="simulator-heading" className="section-heading">
+            Send a simulated share
+          </h2>
+          <SimulatorForm
+            key={selectedFixture.id}
+            fixtures={fixtures}
+            fixture={selectedFixture}
+            onSelectFixture={setSelectedFixtureId}
+            onSubmit={handleSubmit}
+            submitting={submitting}
+          />
+          {submitError ? (
+            <p className="error" role="alert">
+              {submitError}
+            </p>
+          ) : null}
+        </section>
+
+        <section className="results-column" aria-label="Results">
+          <SubmissionDetail submission={currentSubmission} />
+
+          <div className="card map-card">
+            <div className="card-heading">
+              <h2>Mock pins map</h2>
+              <span className="hint">
+                {pins.length === 0
+                  ? "No resolved pins yet."
+                  : `${pins.length} mock pin${pins.length === 1 ? "" : "s"} plotted.`}
+              </span>
+            </div>
+            <p className="hint">
+              Free local map preview using OpenStreetMap tiles; coordinates come
+              from fixture mock data.
+            </p>
+            <MapComponent pins={pins} />
+          </div>
+
+          <div className="card">
+            <h2>Submissions</h2>
+            {submissions.length === 0 ? (
+              <p className="hint">No submissions yet.</p>
+            ) : (
+              <ul className="submission-list">
+                {submissions.map((submission) => (
+                  <li key={submission.id}>
+                    <button
+                      type="button"
+                      className={
+                        submission.id === currentSubmission?.id
+                          ? "submission-button selected"
+                          : "submission-button"
+                      }
+                      onClick={() => setCurrentSubmission(submission)}
+                    >
+                      <span>{submission.extraction?.restaurantName ?? "Unresolved"}</span>
+                      <span className="submission-meta">
+                        {submission.status} · {submission.evidenceProfile.join(", ")}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}

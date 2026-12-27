@@ -1,0 +1,30 @@
+{
+  "id": "caption-address",
+  "title": "Address in caption",
+  "description": "The caption itself names the restaurant and contains a street address; no linked page is needed.",
+  "payload": {
+    "url": "https://www.instagram.com/p/fixture-caption-address/",
+    "text": "Lunch at Joe's Pizza, 7 Carmine St, New York, NY 10014 — best slice in the city."
+  },
+  "payloadTypes": ["url", "text"],
+  "evidenceProfile": ["caption"],
+  "evidenceItems": [
+    {
+      "type": "caption",
+      "summary": "Caption contains the restaurant name and street address.",
+      "text": "Lunch at Joe's Pizza, 7 Carmine St, New York, NY 10014 — best slice in the city."
+    }
+  ],
+  "media": [],
+  "expectedExtraction": {
+    "restaurantName": "Joe's Pizza",
+    "address": "7 Carmine St, New York, NY 10014",
+    "evidenceTypeUsed": "caption"
+  },
+  "expectedPin": {
+    "label": "Joe's Pizza",
+    "address": "7 Carmine St, New York, NY 10014",
+    "latitude": 40.730556,
+    "longitude": -74.00249
+  }
+}

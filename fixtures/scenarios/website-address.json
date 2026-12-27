@@ -1,0 +1,36 @@
+{
+  "id": "website-address",
+  "title": "Address only on restaurant website",
+  "description": "The caption links the restaurant website; the street address appears only on that website.",
+  "payload": {
+    "url": "https://www.instagram.com/p/fixture-website-address/",
+    "text": "Bookmarking this spot: https://example.com/restaurants/lilia"
+  },
+  "payloadTypes": ["url", "text"],
+  "evidenceProfile": ["caption", "website"],
+  "evidenceItems": [
+    {
+      "type": "caption",
+      "summary": "Caption links the restaurant website but does not contain an address.",
+      "text": "Bookmarking this spot: https://example.com/restaurants/lilia"
+    },
+    {
+      "type": "website",
+      "summary": "Restaurant website fixture contains the street address.",
+      "text": "Lilia — 567 Union Ave, Brooklyn, NY 11211",
+      "sourceUrl": "https://example.com/restaurants/lilia"
+    }
+  ],
+  "media": [],
+  "expectedExtraction": {
+    "restaurantName": "Lilia",
+    "address": "567 Union Ave, Brooklyn, NY 11211",
+    "evidenceTypeUsed": "website"
+  },
+  "expectedPin": {
+    "label": "Lilia",
+    "address": "567 Union Ave, Brooklyn, NY 11211",
+    "latitude": 40.7148,
+    "longitude": -73.9518
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "id": "image-only",
+  "title": "Restaurant only visible in image",
+  "description": "The caption has no restaurant name or address; mock image evidence supplies the name and a mock lookup supplies the address.",
+  "payload": {
+    "url": "https://www.instagram.com/p/fixture-image-only/",
+    "text": "This place was unreal 😍",
+    "media": [
+      {
+        "kind": "image",
+        "fixtureAssetId": "storefront.png",
+        "label": "Fixture storefront image"
+      }
+    ]
+  },
+  "payloadTypes": ["url", "text", "image"],
+  "evidenceProfile": ["image"],
+  "evidenceItems": [
+    {
+      "type": "image",
+      "summary": "Mock image analysis reads the storefront sign as \"Lucali\".",
+      "fixtureAssetId": "storefront.png"
+    }
+  ],
+  "media": [
+    {
+      "assetId": "storefront.png",
+      "kind": "image",
+      "url": "/v1/fixtures/image-only/media/storefront.png",
+      "label": "Fixture storefront image"
+    }
+  ],
+  "expectedExtraction": {
+    "restaurantName": "Lucali",
+    "address": "575 Henry St, Brooklyn, NY 11231",
+    "evidenceTypeUsed": "image"
+  },
+  "expectedPin": {
+    "label": "Lucali",
+    "address": "575 Henry St, Brooklyn, NY 11231",
+    "latitude": 40.6807,
+    "longitude": -73.9978
+  }
+}

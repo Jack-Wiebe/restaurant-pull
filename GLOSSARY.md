@@ -18,4 +18,24 @@ When installing this pack into a project that already has a `GLOSSARY.md`, do no
 
 ## Project domain terms
 
-Add project-specific terms here as `**Term** — definition`, using concrete scenarios to resolve ambiguity. After plan approval, update this section for resolved domain terms, and offer an ADR only for a hard-to-reverse, surprising tradeoff with genuine alternatives.
+- **Share sheet** — the OS surface where a user chooses a destination for shared content from a source app.
+- **Share source (sender)** — the app or page where sharing starts and the payload it exposes.
+- **Share receiver / share target** — our surface accepting a share payload: native share extension, Shortcut, or local share simulator.
+- **Share payload** — raw content exposed by a share source, classified by **payload type** (`url`, `text`, `image`, `audio`).
+- **Payload type** — the form of content in a share payload (`url`, `text`, `image`, `audio`), separate from where resolving evidence lives.
+- **Share simulator / test bench** — local web UI and fixtures standing in for the iOS share sheet and source apps.
+- **Capture** — turning a share payload into a persisted submission.
+- **Ingest** — the server endpoint/process that validates and accepts a submission.
+- **Submission** — our stored record for one share; avoids using bare “post”, which is overloaded with social posts and HTTP POST.
+- **Source post** — the original social post being shared (for example, an Instagram post or reel).
+- **Evidence type** — where useful information for resolution lives: `caption`, `linked_profile`, `website`, `image`, `audio`. Multiple evidence types may apply to one submission.
+- **Evidence profile** — the set of evidence types present in a submission; supports multiple labels and fallback paths.
+- **Evidence item** — a concrete artifact or field from a submission, such as caption text, a linked URL, a fixture image, or a fixture transcript.
+- **Extraction** — deriving structured fields or candidates from evidence items.
+- **Restaurant candidate** — an extracted restaurant name/place hypothesis not yet verified.
+- **Resolution** — confirming a restaurant candidate and finding its address/location.
+- **Geocoding** — converting a resolved address or place into coordinates.
+- **Pin** — the map marker for a resolved restaurant using its coordinates.
+- **Fixture** — a bundled deterministic sample share case: payload template, media, evidence items/profile, and expected mock resolution. Replaces ambiguous “content type” terminology.
+- **Resolution path** — the ordered evidence/extraction steps attempted for a submission.
+- **Mock extraction** — fixture-declared pipeline outputs used to validate flow and data shape; never real parsing.
