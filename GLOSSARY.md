@@ -34,8 +34,13 @@ When installing this pack into a project that already has a `GLOSSARY.md`, do no
 - **Extraction** — deriving structured fields or candidates from evidence items.
 - **Restaurant candidate** — an extracted restaurant name/place hypothesis not yet verified.
 - **Resolution** — confirming a restaurant candidate and finding its address/location.
-- **Geocoding** — converting a resolved address or place into coordinates.
+- **Geocoding** — converting a resolved address or place into coordinates. Real Share mode uses OpenStreetMap/Nominatim; fixture mode keeps mock coordinates.
 - **Pin** — the map marker for a resolved restaurant using its coordinates.
 - **Fixture** — a bundled deterministic sample share case: payload template, media, evidence items/profile, and expected mock resolution. Replaces ambiguous “content type” terminology.
 - **Resolution path** — the ordered evidence/extraction steps attempted for a submission.
 - **Mock extraction** — fixture-declared pipeline outputs used to validate flow and data shape; never real parsing.
+- **Real Share mode** — simulator path that accepts a real Instagram URL for live caption retrieval, real caption-address extraction, and real geocoding, as opposed to fixture mode.
+- **Caption fetch** — retrieving a post's caption from its public Instagram embed page; distinct from manually supplied caption fallback.
+- **Manual caption fallback** — caption text supplied by the user when automatic caption fetching fails or is skipped.
+- **Source / provenance** — whether a pipeline stage or result is fixture-derived mock data (`mock`) or produced from real input, logic, or external calls (`real`).
+- **Submission mode** — `mock` (all mock), `hybrid` (mix of mock and real), or `real` (all real) summary derived from stage/result provenance.

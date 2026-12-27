@@ -1,12 +1,13 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import type { ApiClient } from "@/lib/api/client";
+import { ApiError, type ApiClient } from "@/lib/api/client";
 import type { PinMarker } from "@/lib/map/pins";
 import { TestBench } from "./TestBench";
 import {
   makeCaptionFixture,
   makeImageFixture,
+  makeRealSubmission,
   makeSubmission,
 } from "@/test-support/fixtures";
 
@@ -93,9 +94,9 @@ describe("TestBench", () => {
     expect(
       screen.getByRole("button", { name: /Lucali/ }),
     ).toBeInTheDocument();
-    expect(screen.getByText("Mock pipeline stages")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Pipeline stages" })).toBeInTheDocument();
     expect(screen.getByText("classify_evidence")).toBeInTheDocument();
-    expect(screen.getByText("1 mock pin plotted.")).toBeInTheDocument();
+    expect(screen.getByText("1 pin plotted.")).toBeInTheDocument();
     const map = screen.getByTestId("fake-map");
     expect(within(map).getByText(/Lucali/)).toBeInTheDocument();
   });
@@ -117,7 +118,109 @@ describe("TestBench", () => {
 
     const map = await screen.findByTestId("fake-map");
     expect(within(map).getAllByTestId("fake-pin")).toHaveLength(2);
-    expect(screen.getByText("2 mock pins plotted.")).toBeInTheDocument();
+    expect(screen.getByText("2 pins plotted.")).toBeInTheDocument();
+  });
+
+  it("switches to Real Share mode and submits a real URL without simulation", async () => {
+    const user = userEvent.setup();
+    const real = makeRealSubmission();
+    const api = makeFakeApi({
+      createSubmission: vi.fn().mockResolvedValue(real),
+    });
+
+    renderBench(api);
+    await screen.findByLabelText("Fixture scenario");
+    await user.click(screen.getByRole("button", { name: "Real Share" }));
+    expect(screen.getByLabelText("Instagram URL")).toBeInTheDocument();
+    expect(
+      screen.queryByLabelText("Fixture scenario"),
+    ).not.toBeInTheDocument();
+
+    await user.type(
+      screen.getByLabelText("Instagram URL"),
+      "https://www.instagram.com/reel/Real123/",
+    );
+    await user.click(screen.getByRole("button", { name: "Send real share" }));
+
+    await waitFor(() => expect(api.createSubmission).toHaveBeenCalledTimes(1));
+    expect(api.createSubmission).toHaveBeenCalledWith({
+      payload: { url: "https://www.instagram.com/reel/Real123/" },
+    });
+
+    expect(await screen.findByText("Real output")).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Real extraction" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Real pin" })).toBeInTheDocument();
+    expect(screen.getByText("Fetched caption from Instagram embed")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Lunch at Joe's Pizza, 7 Carmine St/),
+    ).toBeInTheDocument();
+    expect(screen.getByText("1 pin plotted.")).toBeInTheDocument();
+    const map = screen.getByTestId("fake-map");
+    expect(within(map).getByText(/Joe's Pizza/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Joe's Pizza/ })).toBeInTheDocument();
+  });
+
+  it("shows caption fetch failure and retries with a manual caption", async () => {
+    const user = userEvent.setup();
+    const manualCaption =
+      "Dinner at Pai Northern Thai Kitchen, 18 Duncan St, Toronto, ON M5H 3G8";
+    const real = makeRealSubmission({
+      payload: {
+        url: "https://www.instagram.com/p/Manual1/",
+        text: manualCaption,
+      },
+      extraction: {
+        restaurantName: "Pai Northern Thai Kitchen",
+        address: "18 Duncan St, Toronto, ON M5H 3G8",
+        evidenceTypeUsed: "caption",
+        source: "real",
+      },
+    });
+    const createSubmission = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new ApiError(
+          "could not fetch caption from Instagram; paste the caption manually and try again",
+          502,
+          "caption_fetch_failed",
+        ),
+      )
+      .mockResolvedValueOnce(real);
+    const api = makeFakeApi({ createSubmission });
+
+    renderBench(api);
+    await screen.findByLabelText("Fixture scenario");
+    await user.click(screen.getByRole("button", { name: "Real Share" }));
+    await user.type(
+      screen.getByLabelText("Instagram URL"),
+      "https://www.instagram.com/p/Manual1/",
+    );
+    await user.click(screen.getByRole("button", { name: "Send real share" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("could not fetch caption from Instagram");
+    expect(alert).toHaveTextContent("Paste the caption manually");
+
+    await user.type(
+      screen.getByLabelText("Caption (optional manual fallback)"),
+      manualCaption,
+    );
+    await user.click(screen.getByRole("button", { name: "Send real share" }));
+
+    await waitFor(() => expect(createSubmission).toHaveBeenCalledTimes(2));
+    expect(createSubmission).toHaveBeenNthCalledWith(1, {
+      payload: { url: "https://www.instagram.com/p/Manual1/" },
+    });
+    expect(createSubmission).toHaveBeenNthCalledWith(2, {
+      payload: {
+        url: "https://www.instagram.com/p/Manual1/",
+        text: manualCaption,
+      },
+    });
+    expect(await screen.findByText("Real output")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("shows submission errors returned by the API", async () => {

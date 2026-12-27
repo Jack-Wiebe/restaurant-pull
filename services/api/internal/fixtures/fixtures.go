@@ -232,6 +232,9 @@ func validateFixture(root string, fx api.Fixture) (map[string]string, error) {
 	if !fx.ExpectedExtraction.EvidenceTypeUsed.Valid() || !profile[fx.ExpectedExtraction.EvidenceTypeUsed] {
 		return nil, fmt.Errorf("expectedExtraction evidenceTypeUsed %q is not in evidenceProfile", fx.ExpectedExtraction.EvidenceTypeUsed)
 	}
+	if fx.ExpectedExtraction.Source != api.ProvenanceMock {
+		return nil, fmt.Errorf("expectedExtraction source must be mock")
+	}
 	if strings.TrimSpace(fx.ExpectedPin.Label) == "" || strings.TrimSpace(fx.ExpectedPin.Address) == "" {
 		return nil, fmt.Errorf("expectedPin needs label and address")
 	}

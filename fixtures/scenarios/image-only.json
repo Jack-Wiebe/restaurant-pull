@@ -33,7 +33,8 @@
   "expectedExtraction": {
     "restaurantName": "Lucali",
     "address": "575 Henry St, Brooklyn, NY 11231",
-    "evidenceTypeUsed": "image"
+    "evidenceTypeUsed": "image",
+    "source": "mock"
   },
   "expectedPin": {
     "label": "Lucali",

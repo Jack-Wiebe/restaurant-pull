@@ -8,8 +8,8 @@ interface PipelineStagesProps {
 
 export function PipelineStages({ stages }: PipelineStagesProps) {
   return (
-    <section className="pipeline-section" aria-label="Mock pipeline stages">
-      <h3>Mock pipeline stages</h3>
+    <section className="pipeline-section" aria-label="Pipeline stages">
+      <h3>Pipeline stages</h3>
       {stages.length === 0 ? (
         <p className="hint">No stages recorded.</p>
       ) : (
@@ -22,8 +22,13 @@ export function PipelineStages({ stages }: PipelineStagesProps) {
               <div>
                 <div className="stage-heading">
                   <span className="stage-name">{stage.name}</span>
-                  <span className={`stage-status stage-status-${stage.status}`}>
-                    {stage.status}
+                  <span className="stage-badges">
+                    <span className={`source-badge source-${stage.source}`}>
+                      {stage.source}
+                    </span>
+                    <span className={`stage-status stage-status-${stage.status}`}>
+                      {stage.status}
+                    </span>
                   </span>
                 </div>
                 <p className="stage-summary">{stage.summary}</p>

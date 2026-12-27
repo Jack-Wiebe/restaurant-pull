@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -13,12 +14,13 @@ import (
 
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/api"
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/fixtures"
+	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/geocode"
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/store"
 )
 
 const repoFixturesDir = "../../../../fixtures"
 
-func newTestServer(t *testing.T, storePath string) (*httptest.Server, *fixtures.Catalog) {
+func newTestServer(t *testing.T, storePath string, opts ...Option) (*httptest.Server, *fixtures.Catalog) {
 	t.Helper()
 	catalog, err := fixtures.Load(repoFixturesDir)
 	if err != nil {
@@ -31,7 +33,7 @@ func newTestServer(t *testing.T, storePath string) (*httptest.Server, *fixtures.
 	if err != nil {
 		t.Fatalf("store.New() error = %v", err)
 	}
-	server := New(catalog, st)
+	server := New(catalog, st, opts...)
 	server.now = func() time.Time { return time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC) }
 	ts := httptest.NewServer(NewHandler(server))
 	t.Cleanup(ts.Close)
@@ -134,8 +136,8 @@ func TestCreateListAndGetSubmission(t *testing.T) {
 	if created.CreatedAt.IsZero() {
 		t.Error("created submission createdAt is zero")
 	}
-	if created.Status != api.SubmissionStatusResolved || !created.Mock {
-		t.Errorf("status/mock = %q/%v, want resolved/true", created.Status, created.Mock)
+	if created.Status != api.SubmissionStatusResolved || created.Mode != api.SubmissionModeMock {
+		t.Errorf("status/mode = %q/%q, want resolved/mock", created.Status, created.Mode)
 	}
 	if created.Extraction == nil || *created.Extraction != fx.ExpectedExtraction {
 		t.Errorf("extraction = %+v, want %+v", created.Extraction, fx.ExpectedExtraction)
@@ -145,6 +147,14 @@ func TestCreateListAndGetSubmission(t *testing.T) {
 	}
 	if len(created.Stages) != 6 {
 		t.Errorf("stages len = %d, want 6", len(created.Stages))
+	}
+	for _, stage := range created.Stages {
+		if stage.Source != api.ProvenanceMock {
+			t.Errorf("stage %q source = %q, want mock", stage.Name, stage.Source)
+		}
+	}
+	if created.Extraction == nil || created.Extraction.Source != api.ProvenanceMock {
+		t.Errorf("extraction source = %+v, want mock", created.Extraction)
 	}
 	if len(created.PayloadTypes) == 0 {
 		t.Error("payloadTypes is empty")
@@ -221,8 +231,16 @@ func TestCreateSubmissionValidationErrors(t *testing.T) {
 		wantCode string
 	}{
 		{
-			name:     "missing simulation",
+			name:     "real mode missing URL",
 			body:     api.CreateSubmissionRequest{Payload: api.SharePayload{Text: strPtr("hello")}},
+			wantCode: "invalid_payload",
+		},
+		{
+			name: "blank fixture id",
+			body: api.CreateSubmissionRequest{
+				Payload:    api.SharePayload{Text: strPtr("hello")},
+				Simulation: &api.SimulationInput{FixtureId: "   "},
+			},
 			wantCode: "missing_fixture",
 		},
 		{
@@ -370,3 +388,317 @@ func assertErrorCode(t *testing.T, data []byte, wantCode string) {
 }
 
 func strPtr(v string) *string { return &v }
+
+type fakeFetcher struct {
+	caption string
+	err     error
+	calls   int
+	lastURL string
+}
+
+func (f *fakeFetcher) FetchCaption(_ context.Context, rawURL string) (string, error) {
+	f.calls++
+	f.lastURL = rawURL
+	return f.caption, f.err
+}
+
+type fakeGeocoder struct {
+	location geocode.Location
+	err      error
+	calls    int
+	lastAddr string
+}
+
+func (g *fakeGeocoder) Geocode(_ context.Context, address string) (geocode.Location, error) {
+	g.calls++
+	g.lastAddr = address
+	return g.location, g.err
+}
+
+func TestRealSubmissionFetchExtractGeocodeSuccess(t *testing.T) {
+	fetcher := &fakeFetcher{caption: "Lunch at Joe's Pizza, 7 Carmine St, New York, NY 10014"}
+	geocoder := &fakeGeocoder{location: geocode.Location{Latitude: 40.730556, Longitude: -74.00249}}
+	ts, _ := newTestServer(t, "", WithFetcher(fetcher), WithGeocoder(geocoder))
+
+	resp, data := doJSONRequest(t, http.MethodPost, ts.URL+"/v1/submissions", api.CreateSubmissionRequest{
+		Payload: api.SharePayload{Url: strPtr("https://instagram.com/reel/AbC_1/?igsh=x")},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status = %d, want 201; body=%s", resp.StatusCode, data)
+	}
+	var created api.Submission
+	if err := json.Unmarshal(data, &created); err != nil {
+		t.Fatalf("decode submission: %v", err)
+	}
+	if created.Mode != api.SubmissionModeReal || created.Status != api.SubmissionStatusResolved {
+		t.Errorf("mode/status = %q/%q, want real/resolved", created.Mode, created.Status)
+	}
+	if created.Payload.Url == nil || *created.Payload.Url != "https://www.instagram.com/reel/AbC_1/" {
+		t.Errorf("payload URL = %v", created.Payload.Url)
+	}
+	if created.Payload.Text == nil || *created.Payload.Text != fetcher.caption {
+		t.Errorf("payload text = %v, want fetched caption", created.Payload.Text)
+	}
+	if len(created.PayloadTypes) != 2 || created.PayloadTypes[0] != api.PayloadTypeUrl || created.PayloadTypes[1] != api.PayloadTypeText {
+		t.Errorf("payloadTypes = %v", created.PayloadTypes)
+	}
+	if len(created.EvidenceProfile) != 1 || created.EvidenceProfile[0] != api.EvidenceTypeCaption {
+		t.Errorf("evidenceProfile = %v", created.EvidenceProfile)
+	}
+	wantStages := []api.StageName{
+		api.Capture, api.FetchCaption, api.ClassifyEvidence, api.ExtractCandidate,
+		api.ResolveRestaurant, api.Geocode, api.CreatePin,
+	}
+	if len(created.Stages) != len(wantStages) {
+		t.Fatalf("stages len = %d, want %d", len(created.Stages), len(wantStages))
+	}
+	for i, stage := range created.Stages {
+		if stage.Name != wantStages[i] || stage.Status != api.StageStatusSucceeded || stage.Source != api.ProvenanceReal {
+			t.Errorf("stage[%d] = %+v, want %q succeeded real", i, stage, wantStages[i])
+		}
+	}
+	wantExtraction := api.ExtractionResult{
+		RestaurantName:   "Joe's Pizza",
+		Address:          "7 Carmine St, New York, NY 10014",
+		EvidenceTypeUsed: api.EvidenceTypeCaption,
+		Source:           api.ProvenanceReal,
+	}
+	if created.Extraction == nil || *created.Extraction != wantExtraction {
+		t.Errorf("extraction = %+v, want %+v", created.Extraction, wantExtraction)
+	}
+	if created.Pin == nil || created.Pin.Label != "Joe's Pizza" || created.Pin.Latitude != 40.730556 || created.Pin.Longitude != -74.00249 {
+		t.Errorf("pin = %+v", created.Pin)
+	}
+	if fetcher.calls != 1 || fetcher.lastURL != "https://www.instagram.com/reel/AbC_1/" {
+		t.Errorf("fetcher calls=%d lastURL=%q", fetcher.calls, fetcher.lastURL)
+	}
+	if geocoder.calls != 1 || geocoder.lastAddr != "7 Carmine St, New York, NY 10014" {
+		t.Errorf("geocoder calls=%d lastAddr=%q", geocoder.calls, geocoder.lastAddr)
+	}
+
+	resp, data = doJSONRequest(t, http.MethodGet, ts.URL+"/v1/submissions", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET list status = %d", resp.StatusCode)
+	}
+	var list api.SubmissionList
+	if err := json.Unmarshal(data, &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Submissions) != 1 || list.Submissions[0].Id != created.Id {
+		t.Errorf("stored submissions = %+v", list.Submissions)
+	}
+}
+
+func TestRealSubmissionManualCaptionSkipsFetch(t *testing.T) {
+	fetcher := &fakeFetcher{err: errFakeFetch}
+	geocoder := &fakeGeocoder{location: geocode.Location{Latitude: 43.65, Longitude: -79.38}}
+	ts, _ := newTestServer(t, "", WithFetcher(fetcher), WithGeocoder(geocoder))
+	manual := "Dinner at Pai Northern Thai Kitchen, 18 Duncan St, Toronto, ON M5H 3G8"
+
+	resp, data := doJSONRequest(t, http.MethodPost, ts.URL+"/v1/submissions", api.CreateSubmissionRequest{
+		Payload: api.SharePayload{
+			Url:  strPtr("https://www.instagram.com/p/Manual1/"),
+			Text: &manual,
+		},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status = %d, want 201; body=%s", resp.StatusCode, data)
+	}
+	var created api.Submission
+	if err := json.Unmarshal(data, &created); err != nil {
+		t.Fatal(err)
+	}
+	if fetcher.calls != 0 {
+		t.Errorf("fetcher called %d times, want 0", fetcher.calls)
+	}
+	if created.Status != api.SubmissionStatusResolved || created.Mode != api.SubmissionModeReal {
+		t.Errorf("status/mode = %q/%q", created.Status, created.Mode)
+	}
+	if len(created.Stages) < 2 || created.Stages[1].Name != api.FetchCaption || created.Stages[1].Status != api.StageStatusSkipped || created.Stages[1].Source != api.ProvenanceReal {
+		t.Errorf("fetch stage = %+v, want skipped real", created.Stages)
+	}
+	if created.Extraction == nil || created.Extraction.RestaurantName != "Pai Northern Thai Kitchen" {
+		t.Errorf("extraction = %+v", created.Extraction)
+	}
+	if created.Pin == nil || created.Pin.Latitude != 43.65 {
+		t.Errorf("pin = %+v", created.Pin)
+	}
+}
+
+type staticError string
+
+func (e staticError) Error() string { return string(e) }
+
+var errFakeFetch = staticError("fetch blocked")
+
+func TestRealSubmissionFetchFailureReturns502AndStoresNothing(t *testing.T) {
+	fetcher := &fakeFetcher{err: errFakeFetch}
+	geocoder := &fakeGeocoder{}
+	ts, _ := newTestServer(t, "", WithFetcher(fetcher), WithGeocoder(geocoder))
+
+	resp, data := doJSONRequest(t, http.MethodPost, ts.URL+"/v1/submissions", api.CreateSubmissionRequest{
+		Payload: api.SharePayload{Url: strPtr("https://www.instagram.com/p/AbC123/")},
+	})
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502; body=%s", resp.StatusCode, data)
+	}
+	assertErrorCode(t, data, "caption_fetch_failed")
+	if geocoder.calls != 0 {
+		t.Error("geocoder should not be called when caption fetch fails")
+	}
+
+	resp, data = doJSONRequest(t, http.MethodGet, ts.URL+"/v1/submissions", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET list status = %d", resp.StatusCode)
+	}
+	var list api.SubmissionList
+	if err := json.Unmarshal(data, &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Submissions) != 0 {
+		t.Errorf("stored submissions = %d, want 0", len(list.Submissions))
+	}
+}
+
+func TestRealSubmissionValidationErrors(t *testing.T) {
+	fetcher := &fakeFetcher{}
+	geocoder := &fakeGeocoder{}
+	ts, _ := newTestServer(t, "", WithFetcher(fetcher), WithGeocoder(geocoder))
+
+	tests := []struct {
+		name     string
+		payload  api.SharePayload
+		wantCode string
+	}{
+		{
+			name:     "missing URL",
+			payload:  api.SharePayload{Text: strPtr("caption only")},
+			wantCode: "invalid_payload",
+		},
+		{
+			name:     "non-instagram URL",
+			payload:  api.SharePayload{Url: strPtr("https://example.com/p/ABC/")},
+			wantCode: "unsupported_url",
+		},
+		{
+			name:     "profile URL",
+			payload:  api.SharePayload{Url: strPtr("https://www.instagram.com/someone/")},
+			wantCode: "unsupported_url",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resp, data := doJSONRequest(t, http.MethodPost, ts.URL+"/v1/submissions", api.CreateSubmissionRequest{Payload: tt.payload})
+			if resp.StatusCode != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400; body=%s", resp.StatusCode, data)
+			}
+			assertErrorCode(t, data, tt.wantCode)
+		})
+	}
+	if fetcher.calls != 0 || geocoder.calls != 0 {
+		t.Errorf("external calls fetcher=%d geocoder=%d, want 0", fetcher.calls, geocoder.calls)
+	}
+}
+
+func TestRealSubmissionExtractionFailureStoredFailed(t *testing.T) {
+	fetcher := &fakeFetcher{caption: "Lunch at Joe's Pizza — no address here"}
+	geocoder := &fakeGeocoder{}
+	ts, _ := newTestServer(t, "", WithFetcher(fetcher), WithGeocoder(geocoder))
+
+	resp, data := doJSONRequest(t, http.MethodPost, ts.URL+"/v1/submissions", api.CreateSubmissionRequest{
+		Payload: api.SharePayload{Url: strPtr("https://www.instagram.com/p/NoAddr/")},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status = %d, want 201; body=%s", resp.StatusCode, data)
+	}
+	var created api.Submission
+	if err := json.Unmarshal(data, &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.Status != api.SubmissionStatusFailed || created.Mode != api.SubmissionModeReal {
+		t.Errorf("status/mode = %q/%q, want failed/real", created.Status, created.Mode)
+	}
+	if created.Extraction != nil || created.Pin != nil {
+		t.Errorf("extraction/pin = %v/%v, want nil", created.Extraction, created.Pin)
+	}
+	if geocoder.calls != 0 {
+		t.Error("geocoder should not be called when extraction fails")
+	}
+	foundFailed := false
+	for _, stage := range created.Stages {
+		if stage.Name == api.ExtractCandidate && stage.Status == api.StageStatusFailed && stage.Source == api.ProvenanceReal {
+			foundFailed = true
+		}
+	}
+	if !foundFailed {
+		t.Errorf("extract_candidate failed stage missing: %+v", created.Stages)
+	}
+}
+
+func TestRealSubmissionGeocodeFailureKeepsExtractionNoPin(t *testing.T) {
+	fetcher := &fakeFetcher{caption: "Lunch at Joe's Pizza, 7 Carmine St, New York, NY 10014"}
+	geocoder := &fakeGeocoder{err: geocode.ErrNoResult}
+	ts, _ := newTestServer(t, "", WithFetcher(fetcher), WithGeocoder(geocoder))
+
+	resp, data := doJSONRequest(t, http.MethodPost, ts.URL+"/v1/submissions", api.CreateSubmissionRequest{
+		Payload: api.SharePayload{Url: strPtr("https://www.instagram.com/p/GeoFail/")},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status = %d, want 201; body=%s", resp.StatusCode, data)
+	}
+	var created api.Submission
+	if err := json.Unmarshal(data, &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.Status != api.SubmissionStatusFailed || created.Mode != api.SubmissionModeReal {
+		t.Errorf("status/mode = %q/%q, want failed/real", created.Status, created.Mode)
+	}
+	if created.Extraction == nil || created.Extraction.Source != api.ProvenanceReal {
+		t.Errorf("extraction = %+v, want real extraction", created.Extraction)
+	}
+	if created.Pin != nil {
+		t.Errorf("pin = %+v, want nil", created.Pin)
+	}
+	foundFailed := false
+	for _, stage := range created.Stages {
+		if stage.Name == api.Geocode && stage.Status == api.StageStatusFailed && stage.Source == api.ProvenanceReal {
+			foundFailed = true
+		}
+	}
+	if !foundFailed {
+		t.Errorf("geocode failed stage missing: %+v", created.Stages)
+	}
+}
+
+func TestRealSubmissionPersistsAcrossRestart(t *testing.T) {
+	storePath := filepath.Join(t.TempDir(), "submissions.json")
+	fetcher := &fakeFetcher{caption: "Lunch at Joe's Pizza, 7 Carmine St, New York, NY 10014"}
+	geocoder := &fakeGeocoder{location: geocode.Location{Latitude: 40.730556, Longitude: -74.00249}}
+	ts, _ := newTestServer(t, storePath, WithFetcher(fetcher), WithGeocoder(geocoder))
+
+	resp, data := doJSONRequest(t, http.MethodPost, ts.URL+"/v1/submissions", api.CreateSubmissionRequest{
+		Payload: api.SharePayload{Url: strPtr("https://www.instagram.com/p/Persist1/")},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("POST status = %d; body=%s", resp.StatusCode, data)
+	}
+	var created api.Submission
+	if err := json.Unmarshal(data, &created); err != nil {
+		t.Fatal(err)
+	}
+	ts.Close()
+
+	restarted, _ := newTestServer(t, storePath, WithFetcher(fetcher), WithGeocoder(geocoder))
+	resp, data = doJSONRequest(t, http.MethodGet, restarted.URL+"/v1/submissions", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("restart GET status = %d", resp.StatusCode)
+	}
+	var list api.SubmissionList
+	if err := json.Unmarshal(data, &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Submissions) != 1 || list.Submissions[0].Id != created.Id || list.Submissions[0].Mode != api.SubmissionModeReal {
+		t.Errorf("restarted submissions = %+v", list.Submissions)
+	}
+}

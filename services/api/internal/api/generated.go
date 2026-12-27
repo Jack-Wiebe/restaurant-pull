@@ -86,12 +86,31 @@ func (e PayloadType) Valid() bool {
 	}
 }
 
+// Defines values for Provenance.
+const (
+	ProvenanceMock Provenance = "mock"
+	ProvenanceReal Provenance = "real"
+)
+
+// Valid indicates whether the value is a known member of the Provenance enum.
+func (e Provenance) Valid() bool {
+	switch e {
+	case ProvenanceMock:
+		return true
+	case ProvenanceReal:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for StageName.
 const (
 	Capture           StageName = "capture"
 	ClassifyEvidence  StageName = "classify_evidence"
 	CreatePin         StageName = "create_pin"
 	ExtractCandidate  StageName = "extract_candidate"
+	FetchCaption      StageName = "fetch_caption"
 	Geocode           StageName = "geocode"
 	ResolveRestaurant StageName = "resolve_restaurant"
 )
@@ -106,6 +125,8 @@ func (e StageName) Valid() bool {
 	case CreatePin:
 		return true
 	case ExtractCandidate:
+		return true
+	case FetchCaption:
 		return true
 	case Geocode:
 		return true
@@ -140,6 +161,27 @@ func (e StageStatus) Valid() bool {
 	}
 }
 
+// Defines values for SubmissionMode.
+const (
+	SubmissionModeHybrid SubmissionMode = "hybrid"
+	SubmissionModeMock   SubmissionMode = "mock"
+	SubmissionModeReal   SubmissionMode = "real"
+)
+
+// Valid indicates whether the value is a known member of the SubmissionMode enum.
+func (e SubmissionMode) Valid() bool {
+	switch e {
+	case SubmissionModeHybrid:
+		return true
+	case SubmissionModeMock:
+		return true
+	case SubmissionModeReal:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SubmissionStatus.
 const (
 	SubmissionStatusFailed   SubmissionStatus = "failed"
@@ -166,7 +208,7 @@ type CreateSubmissionRequest struct {
 	// Payload At least one of url, text, or media must be supplied.
 	Payload SharePayload `json:"payload"`
 
-	// Simulation Local simulator-only hints; future native clients omit this object.
+	// Simulation Local fixture-simulator hints. When present, the fixture/mock pipeline runs. When absent, the real-share pipeline runs.
 	Simulation *SimulationInput `json:"simulation,omitempty"`
 }
 
@@ -195,6 +237,7 @@ type ExtractionResult struct {
 	Address          string       `json:"address"`
 	EvidenceTypeUsed EvidenceType `json:"evidenceTypeUsed"`
 	RestaurantName   string       `json:"restaurantName"`
+	Source           Provenance   `json:"source"`
 }
 
 // Fixture defines model for Fixture.
@@ -250,9 +293,13 @@ type PayloadType string
 // PipelineStage defines model for PipelineStage.
 type PipelineStage struct {
 	Name    StageName   `json:"name"`
+	Source  Provenance  `json:"source"`
 	Status  StageStatus `json:"status"`
 	Summary string      `json:"summary"`
 }
+
+// Provenance defines model for Provenance.
+type Provenance string
 
 // SharePayload At least one of url, text, or media must be supplied.
 type SharePayload struct {
@@ -261,7 +308,7 @@ type SharePayload struct {
 	Url   *string     `json:"url,omitempty"`
 }
 
-// SimulationInput Local simulator-only hints; future native clients omit this object.
+// SimulationInput Local fixture-simulator hints. When present, the fixture/mock pipeline runs. When absent, the real-share pipeline runs.
 type SimulationInput struct {
 	EvidenceProfile *[]EvidenceType `json:"evidenceProfile,omitempty"`
 	FixtureId       string          `json:"fixtureId"`
@@ -279,7 +326,7 @@ type Submission struct {
 	EvidenceProfile []EvidenceType     `json:"evidenceProfile"`
 	Extraction      *ExtractionResult  `json:"extraction,omitempty"`
 	Id              openapi_types.UUID `json:"id"`
-	Mock            bool               `json:"mock"`
+	Mode            SubmissionMode     `json:"mode"`
 
 	// Payload At least one of url, text, or media must be supplied.
 	Payload      SharePayload     `json:"payload"`
@@ -293,6 +340,9 @@ type Submission struct {
 type SubmissionList struct {
 	Submissions []Submission `json:"submissions"`
 }
+
+// SubmissionMode defines model for SubmissionMode.
+type SubmissionMode string
 
 // SubmissionStatus defines model for SubmissionStatus.
 type SubmissionStatus string
@@ -308,6 +358,9 @@ type Error = ErrorResponse
 
 // NotFound defines model for NotFound.
 type NotFound = ErrorResponse
+
+// UpstreamError defines model for UpstreamError.
+type UpstreamError = ErrorResponse
 
 // CreateSubmissionJSONRequestBody defines body for CreateSubmission for application/json ContentType.
 type CreateSubmissionJSONRequestBody = CreateSubmissionRequest
@@ -578,6 +631,8 @@ type ErrorJSONResponse ErrorResponse
 
 type NotFoundJSONResponse ErrorResponse
 
+type UpstreamErrorJSONResponse ErrorResponse
+
 type ListFixturesRequestObject struct {
 }
 
@@ -746,6 +801,20 @@ func (response CreateSubmission400JSONResponse) VisitCreateSubmissionResponse(w 
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateSubmission502JSONResponse struct{ UpstreamErrorJSONResponse }
+
+func (response CreateSubmission502JSONResponse) VisitCreateSubmissionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UpstreamErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(502)
 	_, err := buf.WriteTo(w)
 	return err
 }

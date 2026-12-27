@@ -84,7 +84,11 @@ export interface components {
         /** @enum {string} */
         SubmissionStatus: "queued" | "resolved" | "failed";
         /** @enum {string} */
-        StageName: "capture" | "classify_evidence" | "extract_candidate" | "resolve_restaurant" | "geocode" | "create_pin";
+        SubmissionMode: "mock" | "hybrid" | "real";
+        /** @enum {string} */
+        Provenance: "mock" | "real";
+        /** @enum {string} */
+        StageName: "capture" | "fetch_caption" | "classify_evidence" | "extract_candidate" | "resolve_restaurant" | "geocode" | "create_pin";
         /** @enum {string} */
         StageStatus: "pending" | "succeeded" | "failed" | "skipped";
         /** @enum {string} */
@@ -100,7 +104,7 @@ export interface components {
             text?: string;
             media?: components["schemas"]["MediaRef"][];
         };
-        /** @description Local simulator-only hints; future native clients omit this object. */
+        /** @description Local fixture-simulator hints. When present, the fixture/mock pipeline runs. When absent, the real-share pipeline runs. */
         SimulationInput: {
             fixtureId: string;
             evidenceProfile?: components["schemas"]["EvidenceType"][];
@@ -140,12 +144,14 @@ export interface components {
         PipelineStage: {
             name: components["schemas"]["StageName"];
             status: components["schemas"]["StageStatus"];
+            source: components["schemas"]["Provenance"];
             summary: string;
         };
         ExtractionResult: {
             restaurantName: string;
             address: string;
             evidenceTypeUsed: components["schemas"]["EvidenceType"];
+            source: components["schemas"]["Provenance"];
         };
         MapPin: {
             label: string;
@@ -164,10 +170,10 @@ export interface components {
             payloadTypes: components["schemas"]["PayloadType"][];
             evidenceProfile: components["schemas"]["EvidenceType"][];
             status: components["schemas"]["SubmissionStatus"];
+            mode: components["schemas"]["SubmissionMode"];
             stages: components["schemas"]["PipelineStage"][];
             extraction?: components["schemas"]["ExtractionResult"];
             pin?: components["schemas"]["MapPin"];
-            mock: boolean;
         };
         SubmissionList: {
             submissions: components["schemas"]["Submission"][];
@@ -182,6 +188,15 @@ export interface components {
     responses: {
         /** @description Invalid request */
         BadRequest: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorResponse"];
+            };
+        };
+        /** @description Upstream caption fetch failed */
+        UpstreamError: {
             headers: {
                 [name: string]: unknown;
             };
@@ -307,6 +322,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            502: components["responses"]["UpstreamError"];
             default: components["responses"]["Error"];
         };
     };

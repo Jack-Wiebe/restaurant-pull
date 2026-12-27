@@ -83,6 +83,8 @@ paths:
                 $ref: "#/components/schemas/Submission"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "502":
+          $ref: "#/components/responses/UpstreamError"
         default:
           $ref: "#/components/responses/Error"
   /v1/submissions/{submissionId}:
@@ -114,6 +116,12 @@ components:
   responses:
     BadRequest:
       description: Invalid request
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    UpstreamError:
+      description: Upstream caption fetch failed
       content:
         application/json:
           schema:
@@ -152,10 +160,22 @@ components:
         - queued
         - resolved
         - failed
+    SubmissionMode:
+      type: string
+      enum:
+        - mock
+        - hybrid
+        - real
+    Provenance:
+      type: string
+      enum:
+        - mock
+        - real
     StageName:
       type: string
       enum:
         - capture
+        - fetch_caption
         - classify_evidence
         - extract_candidate
         - resolve_restaurant
@@ -203,7 +223,9 @@ components:
     SimulationInput:
       type: object
       additionalProperties: false
-      description: Local simulator-only hints; future native clients omit this object.
+      description: >
+        Local fixture-simulator hints. When present, the fixture/mock pipeline
+        runs. When absent, the real-share pipeline runs.
       required:
         - fixtureId
       properties:
@@ -319,12 +341,15 @@ components:
       required:
         - name
         - status
+        - source
         - summary
       properties:
         name:
           $ref: "#/components/schemas/StageName"
         status:
           $ref: "#/components/schemas/StageStatus"
+        source:
+          $ref: "#/components/schemas/Provenance"
         summary:
           type: string
     ExtractionResult:
@@ -334,6 +359,7 @@ components:
         - restaurantName
         - address
         - evidenceTypeUsed
+        - source
       properties:
         restaurantName:
           type: string
@@ -341,6 +367,8 @@ components:
           type: string
         evidenceTypeUsed:
           $ref: "#/components/schemas/EvidenceType"
+        source:
+          $ref: "#/components/schemas/Provenance"
     MapPin:
       type: object
       additionalProperties: false
@@ -374,8 +402,8 @@ components:
         - payloadTypes
         - evidenceProfile
         - status
+        - mode
         - stages
-        - mock
       properties:
         id:
           type: string
@@ -396,6 +424,8 @@ components:
             $ref: "#/components/schemas/EvidenceType"
         status:
           $ref: "#/components/schemas/SubmissionStatus"
+        mode:
+          $ref: "#/components/schemas/SubmissionMode"
         stages:
           type: array
           items:
@@ -404,8 +434,6 @@ components:
           $ref: "#/components/schemas/ExtractionResult"
         pin:
           $ref: "#/components/schemas/MapPin"
-        mock:
-          type: boolean
     SubmissionList:
       type: object
       additionalProperties: false

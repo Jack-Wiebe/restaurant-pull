@@ -33,7 +33,8 @@
   "expectedExtraction": {
     "restaurantName": "Prince Street Pizza",
     "address": "27 Prince St, New York, NY 10012",
-    "evidenceTypeUsed": "audio"
+    "evidenceTypeUsed": "audio",
+    "source": "mock"
   },
   "expectedPin": {
     "label": "Prince Street Pizza",

@@ -145,6 +145,13 @@ func TestLoadRejectsInvalidFixtures(t *testing.T) {
 			want: "expectedExtraction",
 		},
 		{
+			name: "non-mock expected extraction source",
+			mutate: func(t *testing.T, fx *api.Fixture, dir string) {
+				fx.ExpectedExtraction.Source = api.ProvenanceReal
+			},
+			want: "source",
+		},
+		{
 			name: "file id mismatch",
 			mutate: func(t *testing.T, fx *api.Fixture, dir string) {
 				fx.Id = "different-id"

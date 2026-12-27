@@ -23,6 +23,7 @@ export function makeCaptionFixture(): Fixture {
       restaurantName: "Joe's Pizza",
       address: "7 Carmine St, New York, NY 10014",
       evidenceTypeUsed: "caption",
+      source: "mock",
     },
     expectedPin: {
       label: "Joe's Pizza",
@@ -70,6 +71,7 @@ export function makeImageFixture(): Fixture {
       restaurantName: "Lucali",
       address: "575 Henry St, Brooklyn, NY 11231",
       evidenceTypeUsed: "image",
+      source: "mock",
     },
     expectedPin: {
       label: "Lucali",
@@ -91,17 +93,55 @@ export function makeSubmission(
     payloadTypes: fixture.payloadTypes,
     evidenceProfile: fixture.evidenceProfile,
     status: "resolved",
+    mode: "mock",
     stages: [
-      { name: "capture", status: "succeeded", summary: "Captured payload types" },
-      { name: "classify_evidence", status: "succeeded", summary: "Mock evidence profile" },
-      { name: "extract_candidate", status: "succeeded", summary: "Mock extraction" },
-      { name: "resolve_restaurant", status: "succeeded", summary: "Mock resolution" },
-      { name: "geocode", status: "succeeded", summary: "Mock coordinates" },
-      { name: "create_pin", status: "succeeded", summary: "Mock pin created" },
+      { name: "capture", status: "succeeded", source: "mock", summary: "Captured payload types" },
+      { name: "classify_evidence", status: "succeeded", source: "mock", summary: "Mock evidence profile" },
+      { name: "extract_candidate", status: "succeeded", source: "mock", summary: "Mock extraction" },
+      { name: "resolve_restaurant", status: "succeeded", source: "mock", summary: "Mock resolution" },
+      { name: "geocode", status: "succeeded", source: "mock", summary: "Mock coordinates" },
+      { name: "create_pin", status: "succeeded", source: "mock", summary: "Mock pin created" },
     ],
     extraction: fixture.expectedExtraction,
     pin: fixture.expectedPin,
-    mock: true,
+    ...overrides,
+  };
+}
+
+export function makeRealSubmission(overrides: Partial<Submission> = {}): Submission {
+  const caption = "Lunch at Joe's Pizza, 7 Carmine St, New York, NY 10014";
+  return {
+    id: "44444444-4444-4444-8444-444444444444",
+    createdAt: "2026-12-27T13:00:00Z",
+    payload: {
+      url: "https://www.instagram.com/reel/Real123/",
+      text: caption,
+    },
+    payloadTypes: ["url", "text"],
+    evidenceProfile: ["caption"],
+    status: "resolved",
+    mode: "real",
+    stages: [
+      { name: "capture", status: "succeeded", source: "real", summary: "Captured real share URL" },
+      { name: "fetch_caption", status: "succeeded", source: "real", summary: "Fetched caption from Instagram embed" },
+      { name: "classify_evidence", status: "succeeded", source: "real", summary: "Real evidence profile: caption" },
+      { name: "extract_candidate", status: "succeeded", source: "real", summary: "Real caption-address extraction" },
+      { name: "resolve_restaurant", status: "succeeded", source: "real", summary: "Resolved restaurant candidate" },
+      { name: "geocode", status: "succeeded", source: "real", summary: "Geocoded via OpenStreetMap" },
+      { name: "create_pin", status: "succeeded", source: "real", summary: "Pin created" },
+    ],
+    extraction: {
+      restaurantName: "Joe's Pizza",
+      address: "7 Carmine St, New York, NY 10014",
+      evidenceTypeUsed: "caption",
+      source: "real",
+    },
+    pin: {
+      label: "Joe's Pizza",
+      address: "7 Carmine St, New York, NY 10014",
+      latitude: 40.730556,
+      longitude: -74.00249,
+    },
     ...overrides,
   };
 }

@@ -18,7 +18,7 @@ make contracts
 make contract-lint
 make contract-check
 
-# Go API tests (fixtures, mock pipeline, JSON store, HTTP handlers)
+# Go API tests (fixtures, mock pipeline, real pipeline, caption extractor, geocoder, store, HTTP handlers)
 cd services/api && go test ./...
 
 # Web test bench unit/component tests, typecheck, production build
@@ -38,12 +38,16 @@ pnpm install --dir web
 
 ## Test layers and seams
 
-- **OpenAPI contract:** `contracts/openapi.yaml` is the source of truth. `scripts/contract-check.sh` regenerates Go and TypeScript outputs in a temp directory and diffs them against committed files, so generated code cannot silently drift.
-- **Go fixtures/pipeline:** `internal/fixtures` tests fixture loading, validation failures, and media path resolution; `internal/pipeline` tests payload-type detection, validation errors, evidence-profile override, and deterministic mock stages/extraction/pin for every scenario.
-- **Go store/API:** `internal/store` uses temp directories to test JSON persistence, newest-first ordering, corrupt files, duplicate ids, and concurrent writes. `internal/httpapi` uses `httptest` against the generated strict server for success/error/media/not-found/routing behavior plus persistence across a store restart.
+- **OpenAPI contract:** `contracts/openapi.yaml` is the source of truth (`Provenance`, `SubmissionMode`, `fetch_caption`, `source` fields, `mode` field, 502 error response). `scripts/contract-check.sh` regenerates Go and TypeScript outputs in a temp directory and diffs them against committed files, so generated code cannot silently drift.
+- **Go fixtures/pipeline:** `internal/fixtures` tests fixture loading/validation (including `expectedExtraction.source: mock`) and media paths; `internal/pipeline` tests payload-type detection, validation errors, evidence-profile overrides, and deterministic mock stages/extraction/pin/provenance.
+- **Instagram caption fetch:** `internal/instagram` tests URL validation/normalization (post/reel/reels, rejected hosts/paths), escaped caption HTML parsing, fetch request path/User-Agent, status/size/caption failure paths using `httptest` and synthetic embed HTML. Automated tests never call live Instagram.
+- **Caption-address extractor:** `internal/caption` table tests cover US/Canada addresses, name cues, emoji/multiline/punctuation, and explicit failure cases (no address, no restaurant name, unsupported region, numeric noise).
+- **Geocoder:** `internal/geocode` tests Nominatim query encoding, User-Agent, coordinate parsing, no-result/HTTP/JSON/range/size failures, and the rate limiter via `httptest` and an injected fake clock/sleeper. Automated tests never call live Nominatim.
+- **Real pipeline + API:** `internal/realflow` tests fetch → extraction → geocode success, manual-caption fetch skip, fetch errors, validation errors, extraction/geocode failure states, and provenance/mode; `internal/httpapi` tests fixture mode regression, real success, 502 fetch failure with no stored submission, manual retry behavior, failed extraction/geocode persistence, real persistence across restart, and media endpoints.
+- **Go store:** `internal/store` tests JSON persistence, newest-first ordering, corrupt files, duplicate ids, copy semantics, and concurrent writes.
 - **Web API client:** `src/lib/api/client.test.ts` stubs `fetch` and verifies generated client paths/bodies and `ApiError` mapping from the contract's error envelope.
-- **Web UI:** Vitest + jsdom + React Testing Library cover the simulator form (fixture payload/media, editing, evidence toggles, validation), `TestBench` load/submit/history/error flows, stage timeline rendering, and the pure pin mapper. `MapView` tests mock `react-leaflet`/`leaflet` to assert tile URL, marker positions, and popup contents without needing a real browser layout.
-- **Manual smoke:** real Leaflet/OSM rendering and the full browser flow are verified by the checklist below.
+- **Web UI:** Vitest + jsdom + React Testing Library cover fixture simulator, Real Share form, mode switch, real submit without simulation, caption-fetch error/manual-caption retry, provenance badges (`mock`/`real`, mode badge, real/mock extraction/pin), payload/caption display, history switching, stage timeline, and the pin mapper. `MapView` tests mock `react-leaflet`/`leaflet`.
+- **Manual smoke:** real Leaflet/OSM rendering, live Instagram caption fetch (manual fallback), and live Nominatim geocoding are verified by the checklist below.
 
 ## Local dev run
 
@@ -56,21 +60,41 @@ cd services/api && go run ./cmd/server
 cd web && pnpm dev
 ```
 
-The Go API defaults to `-fixtures ../../fixtures -data data/submissions.json` when run from `services/api`. `make clean-local-data` removes the local persistence file so the test bench starts empty. The API binds to `127.0.0.1` only and has no auth; this is a local mock test bench, not a production service.
+Optional server config (flags or env):
+
+- `-instagram-user-agent` / `INSTAGRAM_USER_AGENT` — User-Agent for public Instagram embed fetches (default `restaurant-pull-local-test-bench/0.1`).
+- `-nominatim-url` / `NOMINATIM_URL` — Nominatim base URL (default `https://nominatim.openstreetmap.org`).
+- `-nominatim-user-agent` / `NOMINATIM_USER_AGENT` — identifying User-Agent for Nominatim requests.
+
+The Go API defaults to `-fixtures ../../fixtures -data data/submissions.json` when run from `services/api`. `make clean-local-data` removes the local persistence file so the test bench starts empty. The API binds to `127.0.0.1` only and has no auth; this is a local mock/experimental test bench, not a production service. Real Share mode requires outbound network access to Instagram's public embed page and OpenStreetMap/Nominatim.
 
 ## Manual smoke-test checklist
 
 Run after starting `make dev` and opening `http://127.0.0.1:3000`.
 
+### Fixture mode regression (default mode)
+
 | # | Action or command | Expected result | Result |
 |---|---|---|---|
-| 1 | Open `http://127.0.0.1:3000` | Page shows "Restaurant Pull", "Local share-flow test bench", the simulator form, empty latest-submission state, empty map, and "No submissions yet." | [ ] |
-| 2 | Inspect the Fixture scenario selector | Exactly 5 fixtures: Address in caption, Address on linked restaurant profile, Address only on restaurant website, Restaurant only visible in image, Restaurant only named in audio. | [ ] |
-| 3 | Select each fixture in turn | URL/caption fields update to that fixture's payload; evidence checkboxes match its evidence profile; image/audio fixture media previews load through `/api/v1/fixtures/...`. | [ ] |
-| 4 | Submit each of the 5 fixtures with defaults | Each returns a submission with "Mock output" badge, 6 succeeded pipeline stages, mock restaurant/address, and a pin marker on the Leaflet/OSM map; clicking a marker shows restaurant name and address. | [ ] |
-| 5 | Edit a caption or URL and submit | Stored submission shows the edited payload and computed payload types; mock extraction remains fixture-defined and still labeled "Mock output". | [ ] |
-| 6 | Clear URL and caption on a fixture with no media, then submit | Inline alert "Add a URL or caption to share."; no new submission created. | [ ] |
-| 7 | Uncheck all evidence types, then submit | Inline alert "Select at least one evidence type."; no new submission created. | [ ] |
-| 8 | Submit one fixture, stop and restart `make dev`, reload the page | Previous submission and its map pin are still listed (persisted in `services/api/data/submissions.json`). | [ ] |
-| 9 | `curl -s http://127.0.0.1:8080/v1/submissions` and `make contract-check` | API returns JSON submissions; contract lint and Go/TS generation match `contracts/openapi.yaml`. | [ ] |
-| 10 | `curl -s -X POST http://127.0.0.1:8080/v1/submissions -H 'content-type: application/json' -d '{"payload":{},"simulation":{"fixtureId":"caption-address"}}'` | HTTP 400 with JSON `{"error":{"code":"empty_payload","message":"..."}}`. | [ ] |
+| F1 | Open `http://127.0.0.1:3000` | Page shows "Restaurant Pull", mode switch (Fixture simulator / Real Share), simulator form, empty latest-submission state, empty map, "No submissions yet." | [ ] |
+| F2 | Inspect the Fixture scenario selector | 5 fixtures: Address in caption, Address on linked restaurant profile, Address only on restaurant website, Restaurant only visible in image, Restaurant only named in audio. | [ ] |
+| F3 | Select each fixture in turn | URL/caption fields update; evidence checkboxes match; image/audio fixture media previews load through `/api/v1/fixtures/...`. | [ ] |
+| F4 | Submit each fixture with defaults | Submission shows "Mock output" badge, 6 mock stages (each stage source badge `mock`), "Mock extraction"/"Mock pin", and a marker on the Leaflet/OSM map with name/address popup; map count increases. | [ ] |
+| F5 | Edit a caption/URL and submit | Stored payload shows edited URL/caption and computed payload types; extraction remains fixture-defined and labeled mock. | [ ] |
+| F6 | Clear URL/caption on a no-media fixture and submit | Inline alert "Add a URL or caption to share."; no new submission. | [ ] |
+| F7 | Uncheck all evidence types and submit | Inline alert "Select at least one evidence type."; no new submission. | [ ] |
+
+### Real Share mode
+
+| # | Action or command | Expected result | Result |
+|---|---|---|---|
+| R1 | Click "Real Share" mode button | Form shows "Instagram URL" and "Caption (optional manual fallback)" with hint; fixture selector is gone. | [ ] |
+| R2 | Click "Send real share" with empty URL | Inline alert "Paste an Instagram post or reel URL."; no API call/submission. | [ ] |
+| R3 | Submit a public Instagram post/reel URL whose caption contains a supported US/Canada address (leave caption blank) | Caption is fetched from the embed page and appears under "Captured payload"; submission shows "Real output" badge, 7 real stages including `fetch_caption` succeeded, "Real extraction", geocoded "Real pin", and a map marker/popup. | [ ] |
+| R4 | Submit a public post URL with manual caption `Lunch at Joe's Pizza, 7 Carmine St, New York, NY 10014` (leave URL valid) | `fetch_caption` stage is skipped/real with "manual" summary; no live caption fetch; extraction/geocode/pin succeed with real provenance. | [ ] |
+| R5 | Force fetch failure: submit a valid-format but nonexistent/private post URL like `https://www.instagram.com/p/DoesNotExist123/` with blank caption | Alert explains caption fetch failed and tells you to paste the caption manually; no submission created for the failed fetch. Then paste a caption and send again → succeeds with manual caption and no further fetch error. | [ ] |
+| R6 | Submit a non-Instagram URL (e.g. `https://example.com/p/ABC/`) | Alert reports unsupported Instagram URL; no submission created. | [ ] |
+| R7 | Submit a public post whose caption has no supported address | Submission is created with `status: failed`, "Real output" badge, extraction failure stage summary, no fabricated extraction/pin; map unchanged. | [ ] |
+| R8 | Restart `make dev`, reload | Previously created real submissions/pins persist from `services/api/data/submissions.json` and appear in history/map. | [ ] |
+| R9 | `make test` | Contract lint/codegen drift, Go tests, web tests/typecheck/build all pass. | [ ] |
+| R10 | `curl -s -X POST http://127.0.0.1:8080/v1/submissions -H 'content-type: application/json' -d '{"payload":{}}'` | HTTP 400 JSON `{"error":{"code":"invalid_payload","message":"Real Share requires an Instagram post or reel URL"}}`. | [ ] |

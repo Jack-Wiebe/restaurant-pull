@@ -22,15 +22,15 @@ func validationError(code, message string) *ValidationError {
 	return &ValidationError{Code: code, Message: message}
 }
 
-// Result is the deterministic output of the local mock pipeline.
+// Result is the deterministic output of a pipeline run.
 type Result struct {
 	PayloadTypes    []api.PayloadType
 	EvidenceProfile []api.EvidenceType
 	Status          api.SubmissionStatus
 	Stages          []api.PipelineStage
-	Extraction      api.ExtractionResult
-	Pin             api.MapPin
-	Mock            bool
+	Extraction      *api.ExtractionResult
+	Pin             *api.MapPin
+	Mode            api.SubmissionMode
 }
 
 // PayloadTypes reports which payload content kinds are present, in stable order.
@@ -66,7 +66,7 @@ func PayloadTypes(payload api.SharePayload) []api.PayloadType {
 	return types
 }
 
-// ValidateSubmission checks a simulator request payload against the selected fixture.
+// ValidateSubmission checks a fixture-mode simulator request payload against the selected fixture.
 func ValidateSubmission(fx api.Fixture, payload api.SharePayload, simulation *api.SimulationInput) error {
 	if simulation == nil || strings.TrimSpace(simulation.FixtureId) == "" {
 		return validationError("missing_fixture", "simulation.fixtureId is required for the local mock pipeline")
@@ -118,7 +118,7 @@ func ValidateSubmission(fx api.Fixture, payload api.SharePayload, simulation *ap
 	return nil
 }
 
-// Run executes the deterministic mock pipeline for a validated submission.
+// Run executes the deterministic fixture/mock pipeline for a validated submission.
 func Run(fx api.Fixture, payload api.SharePayload, evidenceOverride *[]api.EvidenceType) Result {
 	payloadTypes := PayloadTypes(payload)
 	profile := fx.EvidenceProfile
@@ -127,6 +127,7 @@ func Run(fx api.Fixture, payload api.SharePayload, evidenceOverride *[]api.Evide
 	}
 
 	extraction := fx.ExpectedExtraction
+	extraction.Source = api.ProvenanceMock
 	pin := fx.ExpectedPin
 	profileSummary := joinEvidence(profile)
 
@@ -134,31 +135,37 @@ func Run(fx api.Fixture, payload api.SharePayload, evidenceOverride *[]api.Evide
 		{
 			Name:    api.Capture,
 			Status:  api.StageStatusSucceeded,
+			Source:  api.ProvenanceMock,
 			Summary: "Captured payload types: " + joinPayloadTypes(payloadTypes),
 		},
 		{
 			Name:    api.ClassifyEvidence,
 			Status:  api.StageStatusSucceeded,
+			Source:  api.ProvenanceMock,
 			Summary: "Mock evidence profile: " + profileSummary,
 		},
 		{
 			Name:    api.ExtractCandidate,
 			Status:  api.StageStatusSucceeded,
+			Source:  api.ProvenanceMock,
 			Summary: fmt.Sprintf("Mock extraction from %s: %s", extraction.EvidenceTypeUsed, extraction.RestaurantName),
 		},
 		{
 			Name:    api.ResolveRestaurant,
 			Status:  api.StageStatusSucceeded,
+			Source:  api.ProvenanceMock,
 			Summary: "Mock resolution: " + extraction.Address,
 		},
 		{
 			Name:    api.Geocode,
 			Status:  api.StageStatusSucceeded,
+			Source:  api.ProvenanceMock,
 			Summary: fmt.Sprintf("Mock coordinates for %s: %.6f, %.6f", pin.Label, pin.Latitude, pin.Longitude),
 		},
 		{
 			Name:    api.CreatePin,
 			Status:  api.StageStatusSucceeded,
+			Source:  api.ProvenanceMock,
 			Summary: "Mock pin created: " + pin.Label,
 		},
 	}
@@ -168,9 +175,9 @@ func Run(fx api.Fixture, payload api.SharePayload, evidenceOverride *[]api.Evide
 		EvidenceProfile: profile,
 		Status:          api.SubmissionStatusResolved,
 		Stages:          stages,
-		Extraction:      extraction,
-		Pin:             pin,
-		Mock:            true,
+		Extraction:      &extraction,
+		Pin:             &pin,
+		Mode:            api.SubmissionModeMock,
 	}
 }
 

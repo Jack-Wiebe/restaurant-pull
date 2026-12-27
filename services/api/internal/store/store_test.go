@@ -21,7 +21,7 @@ func testSubmission(t *testing.T, label string, createdAt time.Time) api.Submiss
 		EvidenceProfile: []api.EvidenceType{api.EvidenceTypeCaption},
 		Status:          api.SubmissionStatusResolved,
 		Stages:          []api.PipelineStage{},
-		Mock:            true,
+		Mode:            api.SubmissionModeMock,
 	}
 }
 
@@ -94,8 +94,8 @@ func TestStoreListReturnsCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	list := s.List()
-	list[0].Mock = false
-	if !s.List()[0].Mock {
+	list[0].Mode = api.SubmissionModeReal
+	if s.List()[0].Mode != api.SubmissionModeMock {
 		t.Error("mutating List() result mutated store state")
 	}
 }

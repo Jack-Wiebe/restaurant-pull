@@ -1,5 +1,5 @@
 // Package httpapi wires the generated OpenAPI handler to the fixture catalog,
-// mock pipeline, and local store.
+// mock pipeline, real-share flow, and local store.
 package httpapi
 
 import (
@@ -14,20 +14,40 @@ import (
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/api"
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/fixtures"
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/pipeline"
+	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/realflow"
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/store"
 	"github.com/google/uuid"
 )
 
 // Server implements the generated strict OpenAPI server interface.
 type Server struct {
-	catalog *fixtures.Catalog
-	store   *store.Store
-	now     func() time.Time
+	catalog  *fixtures.Catalog
+	store    *store.Store
+	fetcher  realflow.Fetcher
+	geocoder realflow.Geocoder
+	now      func() time.Time
+}
+
+// Option configures optional real-share dependencies.
+type Option func(*Server)
+
+// WithFetcher injects the Instagram caption fetcher.
+func WithFetcher(fetcher realflow.Fetcher) Option {
+	return func(s *Server) { s.fetcher = fetcher }
+}
+
+// WithGeocoder injects the address geocoder.
+func WithGeocoder(geocoder realflow.Geocoder) Option {
+	return func(s *Server) { s.geocoder = geocoder }
 }
 
 // New creates a Server backed by the given catalog and store.
-func New(catalog *fixtures.Catalog, store *store.Store) *Server {
-	return &Server{catalog: catalog, store: store, now: time.Now}
+func New(catalog *fixtures.Catalog, store *store.Store, opts ...Option) *Server {
+	server := &Server{catalog: catalog, store: store, now: time.Now}
+	for _, opt := range opts {
+		opt(server)
+	}
+	return server
 }
 
 // NewHandler returns the HTTP handler for the contract routes.
@@ -88,32 +108,37 @@ func (s *Server) ListSubmissions(_ context.Context, _ api.ListSubmissionsRequest
 	return api.ListSubmissions200JSONResponse(api.SubmissionList{Submissions: submissions}), nil
 }
 
-func (s *Server) CreateSubmission(_ context.Context, request api.CreateSubmissionRequestObject) (api.CreateSubmissionResponseObject, error) {
+func (s *Server) CreateSubmission(ctx context.Context, request api.CreateSubmissionRequestObject) (api.CreateSubmissionResponseObject, error) {
 	if request.Body == nil {
 		return createBadRequest("invalid_request", "request body is required"), nil
 	}
 	body := request.Body
-	if body.Simulation == nil || strings.TrimSpace(body.Simulation.FixtureId) == "" {
-		return createBadRequest("missing_fixture", "simulation.fixtureId is required for the local mock pipeline"), nil
-	}
 
-	fixtureID := strings.TrimSpace(body.Simulation.FixtureId)
+	if body.Simulation != nil {
+		return s.createFixtureSubmission(body), nil
+	}
+	return s.createRealSubmission(ctx, body), nil
+}
+
+func (s *Server) createFixtureSubmission(body *api.CreateSubmissionRequest) api.CreateSubmissionResponseObject {
+	simulation := body.Simulation
+	if strings.TrimSpace(simulation.FixtureId) == "" {
+		return createBadRequest("missing_fixture", "simulation.fixtureId is required for the local mock pipeline")
+	}
+	fixtureID := strings.TrimSpace(simulation.FixtureId)
 	fx, ok := s.catalog.Get(fixtureID)
 	if !ok {
-		return createBadRequest("unknown_fixture", "unknown fixture id"), nil
+		return createBadRequest("unknown_fixture", "unknown fixture id")
 	}
-
-	if err := pipeline.ValidateSubmission(fx, body.Payload, body.Simulation); err != nil {
+	if err := pipeline.ValidateSubmission(fx, body.Payload, simulation); err != nil {
 		var validationErr *pipeline.ValidationError
 		if errors.As(err, &validationErr) {
-			return createBadRequest(validationErr.Code, validationErr.Message), nil
+			return createBadRequest(validationErr.Code, validationErr.Message)
 		}
-		return createBadRequest("invalid_payload", err.Error()), nil
+		return createBadRequest("invalid_payload", err.Error())
 	}
 
-	result := pipeline.Run(fx, body.Payload, body.Simulation.EvidenceProfile)
-	extraction := result.Extraction
-	pin := result.Pin
+	result := pipeline.Run(fx, body.Payload, simulation.EvidenceProfile)
 	submission := api.Submission{
 		Id:              uuid.New(),
 		CreatedAt:       s.now().UTC(),
@@ -121,20 +146,58 @@ func (s *Server) CreateSubmission(_ context.Context, request api.CreateSubmissio
 		PayloadTypes:    result.PayloadTypes,
 		EvidenceProfile: result.EvidenceProfile,
 		Status:          result.Status,
+		Mode:            result.Mode,
 		Stages:          result.Stages,
-		Extraction:      &extraction,
-		Pin:             &pin,
-		Mock:            result.Mock,
+		Extraction:      result.Extraction,
+		Pin:             result.Pin,
+	}
+	return s.persistSubmission(submission)
+}
+
+func (s *Server) createRealSubmission(ctx context.Context, body *api.CreateSubmissionRequest) api.CreateSubmissionResponseObject {
+	output, err := realflow.Run(ctx, realflow.Input{Payload: body.Payload}, s.fetcher, s.geocoder)
+	if err != nil {
+		var validationErr *realflow.ValidationError
+		if errors.As(err, &validationErr) {
+			return createBadRequest(validationErr.Code, validationErr.Message)
+		}
+		var fetchErr *realflow.FetchError
+		if errors.As(err, &fetchErr) {
+			return api.CreateSubmission502JSONResponse{
+				UpstreamErrorJSONResponse: api.UpstreamErrorJSONResponse(
+					errorResponse("caption_fetch_failed", fetchErr.Error()),
+				),
+			}
+		}
+		return api.CreateSubmissiondefaultJSONResponse{
+			Body:       errorResponse("internal_error", "real share pipeline failed"),
+			StatusCode: http.StatusInternalServerError,
+		}
 	}
 
+	submission := api.Submission{
+		Id:              uuid.New(),
+		CreatedAt:       s.now().UTC(),
+		Payload:         output.Payload,
+		PayloadTypes:    pipeline.PayloadTypes(output.Payload),
+		EvidenceProfile: output.EvidenceProfile,
+		Status:          output.Status,
+		Mode:            output.Mode,
+		Stages:          output.Stages,
+		Extraction:      output.Extraction,
+		Pin:             output.Pin,
+	}
+	return s.persistSubmission(submission)
+}
+
+func (s *Server) persistSubmission(submission api.Submission) api.CreateSubmissionResponseObject {
 	if err := s.store.Create(submission); err != nil {
 		return api.CreateSubmissiondefaultJSONResponse{
 			Body:       errorResponse("internal_error", "failed to persist submission"),
 			StatusCode: http.StatusInternalServerError,
-		}, nil
+		}
 	}
-
-	return api.CreateSubmission201JSONResponse(submission), nil
+	return api.CreateSubmission201JSONResponse(submission)
 }
 
 func (s *Server) GetSubmission(_ context.Context, request api.GetSubmissionRequestObject) (api.GetSubmissionResponseObject, error) {

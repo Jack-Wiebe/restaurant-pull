@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type ComponentType } from "react";
 import {
+  ApiError,
   defaultApiClient,
   type ApiClient,
   type CreateSubmissionRequest,
@@ -10,6 +11,7 @@ import {
 } from "@/lib/api/client";
 import { pinsFromSubmissions } from "@/lib/map/pins";
 import { MapPanel, type MapComponentProps } from "./MapPanel";
+import { RealShareForm } from "./RealShareForm";
 import { SimulatorForm } from "./SimulatorForm";
 import { SubmissionDetail } from "./SubmissionDetail";
 
@@ -17,6 +19,8 @@ interface TestBenchProps {
   api?: ApiClient;
   MapComponent?: ComponentType<MapComponentProps>;
 }
+
+type BenchMode = "fixture" | "real";
 
 export function TestBench({
   api = defaultApiClient,
@@ -26,10 +30,12 @@ export function TestBench({
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [selectedFixtureId, setSelectedFixtureId] = useState<string>("");
   const [currentSubmission, setCurrentSubmission] = useState<Submission | null>(null);
+  const [mode, setMode] = useState<BenchMode>("fixture");
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [captionFetchFailed, setCaptionFetchFailed] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -62,20 +68,32 @@ export function TestBench({
     };
   }, [api]);
 
+  function switchMode(nextMode: BenchMode) {
+    setMode(nextMode);
+    setSubmitError(null);
+    setCaptionFetchFailed(false);
+  }
+
   const selectedFixture = fixtures.find((fixture) => fixture.id === selectedFixtureId);
   const pins = pinsFromSubmissions(submissions);
 
   async function handleSubmit(request: CreateSubmissionRequest) {
     setSubmitting(true);
     setSubmitError(null);
+    setCaptionFetchFailed(false);
     try {
       const created = await api.createSubmission(request);
       setCurrentSubmission(created);
       setSubmissions((current) => [created, ...current]);
     } catch (error) {
-      setSubmitError(
-        error instanceof Error ? error.message : "Unable to submit share.",
-      );
+      if (error instanceof ApiError) {
+        setSubmitError(error.message);
+        setCaptionFetchFailed(error.code === "caption_fetch_failed");
+      } else {
+        setSubmitError(
+          error instanceof Error ? error.message : "Unable to submit share.",
+        );
+      }
     } finally {
       setSubmitting(false);
     }
@@ -107,29 +125,59 @@ export function TestBench({
         <p className="eyebrow">Local share-flow test bench</p>
         <h1>Restaurant Pull</h1>
         <p className="subtitle">
-          Simulate sending a post from a source app, inspect the two-axis
-          classification, and follow mock extraction through to a map pin. No
-          real scraping, OCR, transcription, or geocoding runs here.
+          Simulate fixture-backed shares or submit a real public Instagram URL
+          for caption fetch, deterministic extraction, and OpenStreetMap
+          geocoding. Fixture outputs remain mock data; Real Share outputs are
+          labeled by provenance.
         </p>
       </header>
+
+      <div className="mode-switch" role="group" aria-label="Share mode">
+        <button
+          type="button"
+          className={mode === "fixture" ? "mode-button active" : "mode-button"}
+          aria-pressed={mode === "fixture"}
+          onClick={() => switchMode("fixture")}
+        >
+          Fixture simulator
+        </button>
+        <button
+          type="button"
+          className={mode === "real" ? "mode-button active" : "mode-button"}
+          aria-pressed={mode === "real"}
+          onClick={() => switchMode("real")}
+        >
+          Real Share
+        </button>
+      </div>
 
       <div className="bench-grid">
         <section aria-labelledby="simulator-heading">
           <h2 id="simulator-heading" className="section-heading">
-            Send a simulated share
+            {mode === "fixture" ? "Send a simulated share" : "Send a real share"}
           </h2>
-          <SimulatorForm
-            key={selectedFixture.id}
-            fixtures={fixtures}
-            fixture={selectedFixture}
-            onSelectFixture={setSelectedFixtureId}
-            onSubmit={handleSubmit}
-            submitting={submitting}
-          />
+          {mode === "fixture" ? (
+            <SimulatorForm
+              key={selectedFixture.id}
+              fixtures={fixtures}
+              fixture={selectedFixture}
+              onSelectFixture={setSelectedFixtureId}
+              onSubmit={handleSubmit}
+              submitting={submitting}
+            />
+          ) : (
+            <RealShareForm onSubmit={handleSubmit} submitting={submitting} />
+          )}
           {submitError ? (
-            <p className="error" role="alert">
-              {submitError}
-            </p>
+            <div className="error" role="alert">
+              <p>{submitError}</p>
+              {captionFetchFailed ? (
+                <p className="error-hint">
+                  Caption fetch failed. Paste the caption manually in the
+                  Caption field and send again.
+                </p>
+              ) : null}
+            </div>
           ) : null}
         </section>
 
@@ -138,16 +186,17 @@ export function TestBench({
 
           <div className="card map-card">
             <div className="card-heading">
-              <h2>Mock pins map</h2>
+              <h2>Pins map</h2>
               <span className="hint">
                 {pins.length === 0
-                  ? "No resolved pins yet."
-                  : `${pins.length} mock pin${pins.length === 1 ? "" : "s"} plotted.`}
+                  ? "No pins yet."
+                  : `${pins.length} pin${pins.length === 1 ? "" : "s"} plotted.`}
               </span>
             </div>
             <p className="hint">
-              Free local map preview using OpenStreetMap tiles; coordinates come
-              from fixture mock data.
+              Free OpenStreetMap tiles. Marker coordinates come from mock
+              fixtures or real Nominatim geocoding depending on submission
+              provenance.
             </p>
             <MapComponent pins={pins} />
           </div>
@@ -169,9 +218,12 @@ export function TestBench({
                       }
                       onClick={() => setCurrentSubmission(submission)}
                     >
-                      <span>{submission.extraction?.restaurantName ?? "Unresolved"}</span>
+                      <span>
+                        {submission.extraction?.restaurantName ?? "Unresolved"}
+                      </span>
                       <span className="submission-meta">
-                        {submission.status} · {submission.evidenceProfile.join(", ")}
+                        {submission.mode} · {submission.status} ·{" "}
+                        {submission.evidenceProfile.join(", ")}
                       </span>
                     </button>
                   </li>

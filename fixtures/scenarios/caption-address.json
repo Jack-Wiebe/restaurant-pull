@@ -19,7 +19,8 @@
   "expectedExtraction": {
     "restaurantName": "Joe's Pizza",
     "address": "7 Carmine St, New York, NY 10014",
-    "evidenceTypeUsed": "caption"
+    "evidenceTypeUsed": "caption",
+    "source": "mock"
   },
   "expectedPin": {
     "label": "Joe's Pizza",

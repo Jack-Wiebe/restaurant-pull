@@ -7,6 +7,12 @@ interface SubmissionDetailProps {
   submission: Submission | null;
 }
 
+const MODE_LABELS: Record<Submission["mode"], string> = {
+  mock: "Mock output",
+  hybrid: "Hybrid output",
+  real: "Real output",
+};
+
 export function SubmissionDetail({ submission }: SubmissionDetailProps) {
   if (!submission) {
     return (
@@ -18,12 +24,20 @@ export function SubmissionDetail({ submission }: SubmissionDetailProps) {
   }
 
   const { extraction, pin } = submission;
+  const pinSource =
+    submission.stages.find((stage) => stage.name === "create_pin")?.source ??
+    (submission.mode === "mock" ? "mock" : "real");
+  const extractionTitle =
+    extraction?.source === "real" ? "Real extraction" : "Mock extraction";
+  const pinTitle = pinSource === "real" ? "Real pin" : "Mock pin";
 
   return (
     <div className="card submission-detail">
       <div className="card-heading">
         <h2>Latest submission</h2>
-        {submission.mock ? <span className="badge mock-badge">Mock output</span> : null}
+        <span className={`badge mode-badge mode-${submission.mode}`}>
+          {MODE_LABELS[submission.mode]}
+        </span>
       </div>
 
       <dl className="meta-grid">
@@ -40,6 +54,22 @@ export function SubmissionDetail({ submission }: SubmissionDetailProps) {
           <dd>{submission.createdAt}</dd>
         </div>
       </dl>
+
+      <section className="payload-section">
+        <h3>Captured payload</h3>
+        <dl className="detail-list">
+          <div>
+            <dt>URL</dt>
+            <dd className="mono">{submission.payload.url ?? "—"}</dd>
+          </div>
+          <div>
+            <dt>Caption / text</dt>
+            <dd className="payload-caption">
+              {submission.payload.text?.trim() ? submission.payload.text : "—"}
+            </dd>
+          </div>
+        </dl>
+      </section>
 
       <div className="chips-row">
         <div>
@@ -66,7 +96,14 @@ export function SubmissionDetail({ submission }: SubmissionDetailProps) {
 
       <div className="result-grid">
         <section>
-          <h3>Mock extraction</h3>
+          <div className="section-heading-row">
+            <h3>{extractionTitle}</h3>
+            {extraction ? (
+              <span className={`source-badge source-${extraction.source}`}>
+                {extraction.source}
+              </span>
+            ) : null}
+          </div>
           {extraction ? (
             <dl className="detail-list">
               <div>
@@ -88,7 +125,12 @@ export function SubmissionDetail({ submission }: SubmissionDetailProps) {
         </section>
 
         <section>
-          <h3>Mock pin</h3>
+          <div className="section-heading-row">
+            <h3>{pinTitle}</h3>
+            {pin ? (
+              <span className={`source-badge source-${pinSource}`}>{pinSource}</span>
+            ) : null}
+          </div>
           {pin ? (
             <dl className="detail-list">
               <div>

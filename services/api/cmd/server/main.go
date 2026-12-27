@@ -12,14 +12,38 @@ import (
 	"time"
 
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/fixtures"
+	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/geocode"
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/httpapi"
+	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/instagram"
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/store"
 )
+
+func envOrDefault(key, fallback string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return fallback
+}
 
 func main() {
 	addr := flag.String("addr", "127.0.0.1:8080", "HTTP listen address")
 	fixturesDir := flag.String("fixtures", "../../fixtures", "fixture root directory containing scenarios/ and assets/")
 	dataFile := flag.String("data", "data/submissions.json", "submission JSON persistence path")
+	instagramUserAgent := flag.String(
+		"instagram-user-agent",
+		envOrDefault("INSTAGRAM_USER_AGENT", "restaurant-pull-local-test-bench/0.1"),
+		"User-Agent used when fetching Instagram embed pages",
+	)
+	nominatimURL := flag.String(
+		"nominatim-url",
+		envOrDefault("NOMINATIM_URL", "https://nominatim.openstreetmap.org"),
+		"base URL for Nominatim geocoding",
+	)
+	nominatimUserAgent := flag.String(
+		"nominatim-user-agent",
+		envOrDefault("NOMINATIM_USER_AGENT", "restaurant-pull-local-test-bench/0.1"),
+		"User-Agent used for Nominatim geocoding requests",
+	)
 	flag.Parse()
 
 	catalog, err := fixtures.Load(*fixturesDir)
@@ -31,9 +55,11 @@ func main() {
 		log.Fatalf("open submission store: %v", err)
 	}
 
+	fetcher := instagram.NewEmbedFetcher(*instagramUserAgent)
+	geocoder := geocode.NewNominatimClient(*nominatimURL, *nominatimUserAgent)
 	server := &http.Server{
 		Addr:              *addr,
-		Handler:           httpapi.NewHandler(httpapi.New(catalog, st)),
+		Handler:           httpapi.NewHandler(httpapi.New(catalog, st, httpapi.WithFetcher(fetcher), httpapi.WithGeocoder(geocoder))),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

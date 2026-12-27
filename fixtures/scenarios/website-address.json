@@ -25,7 +25,8 @@
   "expectedExtraction": {
     "restaurantName": "Lilia",
     "address": "567 Union Ave, Brooklyn, NY 11211",
-    "evidenceTypeUsed": "website"
+    "evidenceTypeUsed": "website",
+    "source": "mock"
   },
   "expectedPin": {
     "label": "Lilia",

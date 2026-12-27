@@ -25,7 +25,8 @@
   "expectedExtraction": {
     "restaurantName": "Via Carota",
     "address": "51 Grove St, New York, NY 10014",
-    "evidenceTypeUsed": "linked_profile"
+    "evidenceTypeUsed": "linked_profile",
+    "source": "mock"
   },
   "expectedPin": {
     "label": "Via Carota",

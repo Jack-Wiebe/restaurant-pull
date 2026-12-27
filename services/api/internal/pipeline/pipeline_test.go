@@ -50,6 +50,7 @@ func TestRunProducesMockStagesAndExpectedResult(t *testing.T) {
 			RestaurantName:   "Joe's Pizza",
 			Address:          "7 Carmine St, New York, NY 10014",
 			EvidenceTypeUsed: api.EvidenceTypeCaption,
+			Source:           api.ProvenanceMock,
 		},
 		ExpectedPin: api.MapPin{
 			Label:     "Joe's Pizza",
@@ -64,13 +65,13 @@ func TestRunProducesMockStagesAndExpectedResult(t *testing.T) {
 	if result.Status != api.SubmissionStatusResolved {
 		t.Errorf("status = %q, want resolved", result.Status)
 	}
-	if !result.Mock {
-		t.Error("Mock = false, want true")
+	if result.Mode != api.SubmissionModeMock {
+		t.Errorf("Mode = %q, want mock", result.Mode)
 	}
-	if !reflect.DeepEqual(result.Extraction, fx.ExpectedExtraction) {
+	if result.Extraction == nil || !reflect.DeepEqual(*result.Extraction, fx.ExpectedExtraction) {
 		t.Errorf("Extraction = %+v, want %+v", result.Extraction, fx.ExpectedExtraction)
 	}
-	if result.Pin != fx.ExpectedPin {
+	if result.Pin == nil || *result.Pin != fx.ExpectedPin {
 		t.Errorf("Pin = %+v, want %+v", result.Pin, fx.ExpectedPin)
 	}
 	if !reflect.DeepEqual(result.PayloadTypes, fx.PayloadTypes) {
@@ -98,6 +99,9 @@ func TestRunProducesMockStagesAndExpectedResult(t *testing.T) {
 		if stage.Status != api.StageStatusSucceeded {
 			t.Errorf("stage[%d] %q status = %q, want succeeded", i, stage.Name, stage.Status)
 		}
+		if stage.Source != api.ProvenanceMock {
+			t.Errorf("stage[%d] %q source = %q, want mock", i, stage.Name, stage.Source)
+		}
 		if stage.Summary == "" {
 			t.Errorf("stage[%d] %q has empty summary", i, stage.Name)
 		}
@@ -110,7 +114,7 @@ func TestRunUsesEvidenceProfileOverride(t *testing.T) {
 		Payload:            api.SharePayload{Url: strPtr("https://www.instagram.com/p/demo/")},
 		PayloadTypes:       []api.PayloadType{api.PayloadTypeUrl},
 		EvidenceProfile:    []api.EvidenceType{api.EvidenceTypeLinkedProfile},
-		ExpectedExtraction: api.ExtractionResult{RestaurantName: "Via Carota", Address: "51 Grove St", EvidenceTypeUsed: api.EvidenceTypeLinkedProfile},
+		ExpectedExtraction: api.ExtractionResult{RestaurantName: "Via Carota", Address: "51 Grove St", EvidenceTypeUsed: api.EvidenceTypeLinkedProfile, Source: api.ProvenanceMock},
 		ExpectedPin:        api.MapPin{Label: "Via Carota", Address: "51 Grove St", Latitude: 40.73, Longitude: -74.0},
 	}
 	override := []api.EvidenceType{api.EvidenceTypeCaption, api.EvidenceTypeLinkedProfile}
