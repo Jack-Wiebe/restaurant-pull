@@ -224,10 +224,9 @@ func trimName(value string) string {
 		return unicode.IsSpace(r) || unicode.IsSymbol(r) || unicode.IsPunct(r)
 	})
 	value = strings.TrimSpace(value)
+	value = stripTrailingParentheticals(value)
 	value = strings.Trim(value, "\"'“”‘’")
-	value = strings.TrimSpace(value)
-	value = strings.TrimRight(value, ",;:-–— ")
-	value = strings.TrimSpace(value)
+	value = trimNameSeparators(value)
 	// Remove trailing conversational filler that commonly follows a cue.
 	lower := strings.ToLower(value)
 	for _, suffix := range []string{" tonight", " today", " this weekend", " for lunch", " for dinner", " for brunch"} {
@@ -237,7 +236,124 @@ func trimName(value string) string {
 			break
 		}
 	}
-	return strings.TrimSpace(value)
+	return trimNameSeparators(value)
+}
+
+func trimNameSeparators(value string) string {
+	return strings.TrimRightFunc(strings.TrimSpace(value), func(r rune) bool {
+		if isBracketRune(r) {
+			return false
+		}
+		return unicode.IsSpace(r) || unicode.IsSymbol(r) || unicode.IsPunct(r)
+	})
+}
+
+func isBracketRune(r rune) bool {
+	switch r {
+	case '(', ')', '[', ']', '{', '}':
+		return true
+	default:
+		return false
+	}
+}
+
+func matchingOpenBracket(close rune) rune {
+	switch close {
+	case ')':
+		return '('
+	case ']':
+		return '['
+	case '}':
+		return '{'
+	default:
+		return 0
+	}
+}
+
+func matchingCloseBracket(open rune) rune {
+	switch open {
+	case '(':
+		return ')'
+	case '[':
+		return ']'
+	case '{':
+		return '}'
+	default:
+		return 0
+	}
+}
+
+// stripTrailingParentheticals removes trailing bracketed suffixes, both
+// balanced and unmatched, from a restaurant name candidate.
+func stripTrailingParentheticals(value string) string {
+	for {
+		value = trimNameSeparators(value)
+		if value == "" {
+			return value
+		}
+		runes := []rune(value)
+		last := runes[len(runes)-1]
+
+		if open := matchingOpenBracket(last); open != 0 {
+			depth := 1
+			cutIndex := -1
+			for i := len(runes) - 2; i >= 0; i-- {
+				switch runes[i] {
+				case last:
+					depth++
+				case open:
+					depth--
+					if depth == 0 {
+						cutIndex = i
+					}
+				}
+				if cutIndex >= 0 {
+					break
+				}
+			}
+			if cutIndex >= 0 {
+				value = string(runes[:cutIndex])
+			} else {
+				// Unmatched trailing closing bracket: drop it and re-trim.
+				value = string(runes[:len(runes)-1])
+			}
+			continue
+		}
+
+		if matchingCloseBracket(last) != 0 {
+			// Trailing unmatched opening bracket: drop it and everything after it.
+			value = string(runes[:len(runes)-1])
+			continue
+		}
+
+		// Also drop an unclosed trailing parenthetical containing text.
+		if openIndex := lastUnmatchedOpeningBracket(runes); openIndex >= 0 {
+			value = string(runes[:openIndex])
+			continue
+		}
+
+		return value
+	}
+}
+
+func lastUnmatchedOpeningBracket(runes []rune) int {
+	stack := make([]int, 0, 2)
+	for i, r := range runes {
+		if matchingCloseBracket(r) != 0 {
+			stack = append(stack, i)
+			continue
+		}
+		if matchingOpenBracket(r) != 0 && len(stack) > 0 {
+			top := runes[stack[len(stack)-1]]
+			if matchingCloseBracket(top) == r {
+				stack = stack[:len(stack)-1]
+			}
+		}
+	}
+	if len(stack) == 0 {
+		return -1
+	}
+	return stack[0]
 }
 
 func validateResult(result Result) error {

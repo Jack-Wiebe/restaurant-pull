@@ -49,6 +49,45 @@ func TestExtractUSAndCanadaCaptionAddresses(t *testing.T) {
 			wantStreet: "55 Avenue of the Americas, New York, NY 10011",
 		},
 		{
+			name:       "quetzal emoji parenthetical",
+			caption:    "📍Quetzal (419 College St, Toronto, ON M5T 1T1)",
+			wantName:   "Quetzal",
+			wantStreet: "419 College St, Toronto, ON M5T 1T1",
+		},
+		{
+			name:       "balanced trailing parenthetical stripped",
+			caption:    "Dinner at Joe's Pizza (Downtown), 7 Carmine St, New York, NY 10014",
+			wantName:   "Joe's Pizza",
+			wantStreet: "7 Carmine St, New York, NY 10014",
+		},
+		{
+			name:       "multiple trailing parentheticals stripped",
+			caption:    "Try Quetzal (Downtown) [patio] {summer}, 419 College St, Toronto, ON M5T 1T1",
+			wantName:   "Quetzal",
+			wantStreet: "419 College St, Toronto, ON M5T 1T1",
+		},
+		{
+			name:       "unmatched trailing opening bracket stripped",
+			caption:    "Lunch at Quetzal (, 419 College St, Toronto, ON M5T 1T1",
+			wantName:   "Quetzal",
+			wantStreet: "419 College St, Toronto, ON M5T 1T1",
+		},
+		{
+			name:       "interior parentheses preserved",
+			caption:    "Dinner at Joe's (Original) Pizza, 7 Carmine St, New York, NY 10014",
+			wantName:   "Joe's (Original) Pizza",
+			wantStreet: "7 Carmine St, New York, NY 10014",
+		},
+		{
+			name: "full quetzal caption context",
+			caption: "Michelin mexican spot in toronto 🌟🇲🇽\n\n" +
+				"@quetzaltoronto is an upscale mexican restaurant with a michelin star that cooks all their food on an open 28ft wood fire 🔥\n\n" +
+				"📍Quetzal (419 College St, Toronto, ON M5T 1T1)\n\n" +
+				"#torontofood #michelin #torontoeats",
+			wantName:   "Quetzal",
+			wantStreet: "419 College St, Toronto, ON M5T 1T1",
+		},
+		{
 			name:       "canadian postal space and lowercase",
 			caption:    "visit bar isabel, 797 queen st w, toronto, on m6j 1g1",
 			wantName:   "bar isabel",

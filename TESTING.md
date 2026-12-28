@@ -98,3 +98,4 @@ Run after starting `make dev` and opening `http://127.0.0.1:3000`.
 | R8 | Restart `make dev`, reload | Previously created real submissions/pins persist from `services/api/data/submissions.json` and appear in history/map. | [ ] |
 | R9 | `make test` | Contract lint/codegen drift, Go tests, web tests/typecheck/build all pass. | [ ] |
 | R10 | `curl -s -X POST http://127.0.0.1:8080/v1/submissions -H 'content-type: application/json' -d '{"payload":{}}'` | HTTP 400 JSON `{"error":{"code":"invalid_payload","message":"Real Share requires an Instagram post or reel URL"}}`. | [ ] |
+| R11 | Regression smoke: submit `https://www.instagram.com/p/DgaqWb_B-O8/` (caption contains `📍Quetzal (419 College St, Toronto, ON M5T 1T1)`) | Caption fetched; **Real extraction** shows restaurant `Quetzal` (no trailing `(`) and address `419 College St, Toronto, ON M5T 1T1`. | [ ] |
