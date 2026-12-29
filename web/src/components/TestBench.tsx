@@ -36,6 +36,8 @@ export function TestBench({
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [captionFetchFailed, setCaptionFetchFailed] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const [clearError, setClearError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -76,6 +78,29 @@ export function TestBench({
 
   const selectedFixture = fixtures.find((fixture) => fixture.id === selectedFixtureId);
   const pins = pinsFromSubmissions(submissions);
+
+  async function handleClearSubmissions() {
+    if (
+      !window.confirm(
+        "Clear all stored submissions and pins? This removes the local history and map pins.",
+      )
+    ) {
+      return;
+    }
+    setClearing(true);
+    setClearError(null);
+    try {
+      await api.clearSubmissions();
+      setSubmissions([]);
+      setCurrentSubmission(null);
+    } catch (error) {
+      setClearError(
+        error instanceof Error ? error.message : "Unable to clear stored pins.",
+      );
+    } finally {
+      setClearing(false);
+    }
+  }
 
   async function handleSubmit(request: CreateSubmissionRequest) {
     setSubmitting(true);
@@ -202,7 +227,22 @@ export function TestBench({
           </div>
 
           <div className="card">
-            <h2>Submissions</h2>
+            <div className="card-heading">
+              <h2>Submissions</h2>
+              <button
+                type="button"
+                className="clear-button"
+                onClick={handleClearSubmissions}
+                disabled={clearing || submissions.length === 0}
+              >
+                {clearing ? "Clearing…" : "Clear stored pins"}
+              </button>
+            </div>
+            {clearError ? (
+              <p className="error" role="alert">
+                {clearError}
+              </p>
+            ) : null}
             {submissions.length === 0 ? (
               <p className="hint">No submissions yet.</p>
             ) : (

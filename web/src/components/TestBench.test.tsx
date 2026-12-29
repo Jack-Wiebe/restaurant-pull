@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type ApiClient } from "@/lib/api/client";
 import type { PinMarker } from "@/lib/map/pins";
 import { TestBench } from "./TestBench";
@@ -33,9 +33,14 @@ function makeFakeApi(overrides: Partial<ApiClient> = {}): ApiClient {
     listFixtures: vi.fn().mockResolvedValue([makeCaptionFixture(), makeImageFixture()]),
     listSubmissions: vi.fn().mockResolvedValue([]),
     createSubmission: vi.fn().mockResolvedValue(makeSubmission(makeCaptionFixture())),
+    clearSubmissions: vi.fn().mockResolvedValue(undefined),
     ...overrides,
   };
 }
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe("TestBench", () => {
   it("loads fixtures and shows the simulator and empty submissions state", async () => {
@@ -154,6 +159,11 @@ describe("TestBench", () => {
     ).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Real pin" })).toBeInTheDocument();
     expect(screen.getByText("Fetched caption from Instagram embed")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Initial classifier found 1 restaurant candidate(s): Joe's Pizza; evidence profile: caption",
+      ),
+    ).toBeInTheDocument();
     expect(screen.getByText("fetch_profile")).toBeInTheDocument();
     expect(
       screen.getByText(/Lunch at Joe's Pizza, 7 Carmine St/),
@@ -311,5 +321,83 @@ describe("TestBench", () => {
     expect(
       screen.getAllByText("575 Henry St, Brooklyn, NY 11231").length,
     ).toBeGreaterThan(0);
+  });
+
+  it("clears stored submissions, pins, and latest result after confirmation", async () => {
+    const user = userEvent.setup();
+    const caption = makeCaptionFixture();
+    const image = makeImageFixture();
+    const first = makeSubmission(caption, {
+      id: "11111111-1111-4111-8111-111111111111",
+    });
+    const second = makeSubmission(image, {
+      id: "22222222-2222-4222-8222-222222222222",
+    });
+    const clearSubmissions = vi.fn().mockResolvedValue(undefined);
+    const api = makeFakeApi({
+      listSubmissions: vi.fn().mockResolvedValue([first, second]),
+      clearSubmissions,
+    });
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+
+    renderBench(api);
+    await screen.findByTestId("fake-map");
+    expect(screen.getAllByTestId("fake-pin")).toHaveLength(2);
+    expect(screen.getByText("2 pins plotted.")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Clear stored pins" }));
+
+    await waitFor(() => expect(clearSubmissions).toHaveBeenCalledTimes(1));
+    expect(confirmSpy).toHaveBeenCalledWith(
+      "Clear all stored submissions and pins? This removes the local history and map pins.",
+    );
+    expect(screen.getByText("No submissions yet.")).toBeInTheDocument();
+    expect(screen.getByText("No pins yet.")).toBeInTheDocument();
+    expect(screen.queryAllByTestId("fake-pin")).toHaveLength(0);
+    expect(
+      screen.getByText("Submit a fixture share to see the captured payload and mock result."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Clear stored pins" })).toBeDisabled();
+  });
+
+  it("does not clear submissions when confirmation is cancelled", async () => {
+    const user = userEvent.setup();
+    const first = makeSubmission(makeCaptionFixture(), {
+      id: "11111111-1111-4111-8111-111111111111",
+    });
+    const clearSubmissions = vi.fn().mockResolvedValue(undefined);
+    const api = makeFakeApi({
+      listSubmissions: vi.fn().mockResolvedValue([first]),
+      clearSubmissions,
+    });
+    vi.spyOn(window, "confirm").mockReturnValue(false);
+
+    renderBench(api);
+    await screen.findByTestId("fake-map");
+    await user.click(screen.getByRole("button", { name: "Clear stored pins" }));
+
+    expect(clearSubmissions).not.toHaveBeenCalled();
+    expect(screen.getAllByTestId("fake-pin")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: /Joe's Pizza/ })).toBeInTheDocument();
+  });
+
+  it("shows an error and keeps stored data when clearing fails", async () => {
+    const user = userEvent.setup();
+    const first = makeSubmission(makeCaptionFixture(), {
+      id: "11111111-1111-4111-8111-111111111111",
+    });
+    const api = makeFakeApi({
+      listSubmissions: vi.fn().mockResolvedValue([first]),
+      clearSubmissions: vi.fn().mockRejectedValue(new Error("Clear failed")),
+    });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+
+    renderBench(api);
+    await screen.findByTestId("fake-map");
+    await user.click(screen.getByRole("button", { name: "Clear stored pins" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Clear failed");
+    expect(screen.getAllByTestId("fake-pin")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: /Joe's Pizza/ })).toBeInTheDocument();
   });
 });

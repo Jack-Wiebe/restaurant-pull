@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+
+	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/naming"
 )
 
 var (
@@ -27,22 +29,29 @@ const (
 )
 
 var (
-	streetSuffixes = `Street\b|St\b\.?|Avenue\b|Ave\b\.?|Road\b|Rd\b\.?|Boulevard\b|Blvd\b\.?|Drive\b|Dr\b\.?|Lane\b|Ln\b\.?|Way\b|Court\b|Ct\b\.?|Place\b|Pl\b\.?|Highway\b|Hwy\b\.?|Parkway\b|Pkwy\b\.?|Terrace\b|Ter\b\.?|Circle\b|Cir\b\.?|Trail\b|Trl\b\.?|Square\b|Sq\b\.?|Loop\b|Alley\b|Aly\b\.?`
+	streetSuffixes   = `Street\b|St\b\.?|Avenue\b|Ave\b\.?|Road\b|Rd\b\.?|Boulevard\b|Blvd\b\.?|Drive\b|Dr\b\.?|Lane\b|Ln\b\.?|Way\b|Court\b|Ct\b\.?|Place\b|Pl\b\.?|Highway\b|Hwy\b\.?|Parkway\b|Pkwy\b\.?|Terrace\b|Ter\b\.?|Circle\b|Cir\b\.?|Trail\b|Trl\b\.?|Square\b|Sq\b\.?|Loop\b|Alley\b|Aly\b\.?`
+	directionalWords = `N\b\.?|North\b|S\b\.?|South\b|E\b\.?|East\b|W\b\.?|West\b|NE\b\.?|Northeast\b|NW\b\.?|Northwest\b|SE\b\.?|Southeast\b|SW\b\.?|Southwest\b`
 
 	addressPattern = regexp.MustCompile(
-		`(?i)(\d+[A-Za-z]?(?:-\d+)?\s+(?:[A-Za-z0-9][A-Za-z0-9.'’\- ]{0,55}?\s+)?(?:` + streetSuffixes + `)(?:\s+of\s+(?:the\s+)?[A-Za-z][A-Za-z.'’\- ]{0,45}?)?(?:\s+(?:N|S|E|W|NE|NW|SE|SW)\b\.?)?(?:\s+(?:Suite|Ste\.?|Unit|Apt\.?|#)\s*[A-Za-z0-9-]+)?)\s*,?\s+([A-Za-z][A-Za-z.'’\- ]{1,35}?)\s*,?\s+(` + usStates + `|` + caProvs + `)\b\.?\s*,?\s*(?:\d{5}(?:-\d{4})?|[A-Za-z]\d[A-Za-z][ -]?\d[A-Za-z]\d)\b`,
+		`(?i)(\d+[A-Za-z]?(?:-\d+)?\s+(?:[A-Za-z0-9][A-Za-z0-9.'’\- ]{0,55}?\s+)?(?:` + streetSuffixes + `)(?:\s+of\s+(?:the\s+)?[A-Za-z][A-Za-z.'’\- ]{0,45}?)?(?:\s+(?:` + directionalWords + `))?(?:\s+(?:Suite|Ste\.?|Unit|Apt\.?|#)\s*[A-Za-z0-9-]+)?)\s*,?\s+([A-Za-z][A-Za-z.'’\- ]{1,35}?)\s*,?\s+(` + usStates + `|` + caProvs + `)\b\.?\s*,?\s*(?:\d{5}(?:-\d{4})?|[A-Za-z]\d[A-Za-z][ -]?\d[A-Za-z]\d)\b`,
 	)
 
 	cuePattern = regexp.MustCompile(`(?i)\b(?:located\s+at|stop\s+by|eat\s+at|lunch\s+at|dinner\s+at|brunch\s+at|coffee\s+at|visiting|visit|trying|try|from|at)\b`)
 
 	partialAddressPattern = regexp.MustCompile(
-		`(?i)(\d+[A-Za-z]?(?:-\d+)?\s+(?:[A-Za-z0-9][A-Za-z0-9.'’\- ]{0,55}?\s+)?(?:` + streetSuffixes + `)(?:\s+of\s+(?:the\s+)?[A-Za-z][A-Za-z.'’\- ]{0,45}?)?(?:\s+(?:N|S|E|W|NE|NW|SE|SW)\b\.?)?(?:\s+(?:Suite|Ste\.?|Unit|Apt\.?|#)\s*[A-Za-z0-9-]+)?)`,
+		`(?i)(\d+[A-Za-z]?(?:-\d+)?\s+(?:[A-Za-z0-9][A-Za-z0-9.'’\- ]{0,55}?\s+)?(?:` + streetSuffixes + `)(?:\s+of\s+(?:the\s+)?[A-Za-z][A-Za-z.'’\- ]{0,45}?)?(?:\s+(?:` + directionalWords + `))?(?:\s+(?:Suite|Ste\.?|Unit|Apt\.?|#)\s*[A-Za-z0-9-]+)?)`,
 	)
 
 	hashtagPattern     = regexp.MustCompile(`#([\p{L}\p{N}_]{2,})`)
 	capitalizedPattern = regexp.MustCompile(`\b([A-Z][a-z]{2,})\b`)
 
 	leadingConnectorPattern = regexp.MustCompile(`(?i)^(?:and\s+then|then|and|also|next|plus|finally|followed\s+by|or)\b[\s,:;.\-–—]*`)
+
+	listItemPattern      = regexp.MustCompile(`(?m)^[ \t]*(?:\d+[.)]|[-*•])[ \t]+(.+?)[ \t]*$`)
+	leadingHandlePattern = regexp.MustCompile(`^@([A-Za-z0-9._]{1,30})(?:$|[^A-Za-z0-9._])`)
+	listedNameCuePattern = regexp.MustCompile(`(?i)\s+(?:for|is|has|serves|serve|makes|make|does|with|on|at|in|near|from|by|to)\s+|\s+[-–—:]\s+`)
+
+	intersectionLinePattern = regexp.MustCompile(`(?i)^([A-Za-z][A-Za-z.'’\- ]{0,29}?)\s+(?:&|and)\s+([A-Za-z][A-Za-z.'’\- ]{0,29}?)(?:\s+[-–—:(].*)?$`)
 )
 
 // AddressCandidate is a street address clue, either complete or partial.
@@ -168,6 +177,168 @@ func overlapsAny(start, end int, ranges [][2]int) bool {
 	return false
 }
 
+// ListedCandidate is a restaurant/handle entry from a numbered or bulleted
+// caption list.
+type ListedCandidate struct {
+	Name   string
+	Handle string
+}
+
+// FindListedCandidates parses numbered or bulleted caption entries. A line
+// starting with @handle yields Handle; otherwise the leading restaurant name
+// before descriptive wording yields Name.
+func FindListedCandidates(text string) []ListedCandidate {
+	normalized := normalizeCaption(text)
+	if normalized == "" {
+		return nil
+	}
+	candidates := make([]ListedCandidate, 0, 4)
+	seen := make(map[string]bool)
+	for _, match := range listItemPattern.FindAllStringSubmatch(normalized, -1) {
+		line := strings.TrimSpace(match[1])
+		if line == "" {
+			continue
+		}
+		if handleMatch := leadingHandlePattern.FindStringSubmatch(line); handleMatch != nil {
+			handle := strings.ToLower(handleMatch[1])
+			key := "handle:" + handle
+			if !seen[key] {
+				seen[key] = true
+				candidates = append(candidates, ListedCandidate{Handle: handle})
+			}
+			continue
+		}
+		name := extractListedName(line)
+		if name == "" {
+			continue
+		}
+		key := "name:" + strings.ToLower(naming.NormalizeSearchName(name))
+		if !seen[key] {
+			seen[key] = true
+			candidates = append(candidates, ListedCandidate{Name: name})
+		}
+	}
+	return candidates
+}
+
+func extractListedName(line string) string {
+	name := line
+	if loc := listedNameCuePattern.FindStringIndex(name); loc != nil {
+		name = name[:loc[0]]
+	}
+	name = strings.TrimSpace(name)
+	name = strings.Trim(name, " \t,;:.-–—•·|\"'“”‘’")
+	name = strings.TrimSpace(stripTrailingParentheticals(name))
+	if !naming.IsValidRestaurantName(name) {
+		return ""
+	}
+	return name
+}
+
+// IntersectionCandidate is a location-style bio entry such as "Kent & Slater".
+type IntersectionCandidate struct {
+	First  string
+	Second string
+}
+
+// Query builds a Nominatim intersection query with an optional city hint.
+func (c IntersectionCandidate) Query(city string) string {
+	label := strings.TrimSpace(c.First) + " / " + strings.TrimSpace(c.Second)
+	if city = strings.TrimSpace(city); city != "" {
+		return label + ", " + city
+	}
+	return label
+}
+
+var intersectionStopWords = map[string]bool{
+	"food": true, "drink": true, "drinks": true, "coffee": true, "brunch": true,
+	"lunch": true, "dinner": true, "breakfast": true, "dessert": true, "desserts": true,
+	"beer": true, "wine": true, "cocktails": true, "eats": true, "dining": true,
+	"kitchen": true, "service": true, "hours": true, "open": true, "closed": true,
+}
+
+// FindIntersectionCandidates extracts conservative intersection location lines
+// from profile bio text. Lines require a location cue (pin emoji, "location",
+// "located at", or "corner of") to avoid treating ordinary "X & Y" phrases as
+// addresses.
+func FindIntersectionCandidates(text string) []IntersectionCandidate {
+	normalized := normalizeCaption(text)
+	if normalized == "" {
+		return nil
+	}
+	candidates := make([]IntersectionCandidate, 0, 2)
+	seen := make(map[string]bool)
+	for _, line := range strings.Split(normalized, "\n") {
+		raw, ok := stripIntersectionCue(line)
+		if !ok {
+			continue
+		}
+		match := intersectionLinePattern.FindStringSubmatch(raw)
+		if match == nil {
+			continue
+		}
+		first := cleanIntersectionStreet(match[1])
+		second := cleanIntersectionStreet(match[2])
+		if !validIntersectionStreet(first) || !validIntersectionStreet(second) {
+			continue
+		}
+		key := strings.ToLower(first + " / " + second)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		candidates = append(candidates, IntersectionCandidate{First: first, Second: second})
+	}
+	return candidates
+}
+
+func stripIntersectionCue(line string) (string, bool) {
+	raw := strings.TrimSpace(line)
+	for _, pin := range []string{"📍", "📌"} {
+		if strings.HasPrefix(raw, pin) {
+			raw = strings.TrimSpace(strings.TrimPrefix(raw, pin))
+			raw = strings.TrimSpace(strings.TrimPrefix(raw, "\uFE0F"))
+			return raw, raw != ""
+		}
+	}
+	lower := strings.ToLower(raw)
+	for _, prefix := range []string{"location:", "location ", "located at ", "corner of "} {
+		if strings.HasPrefix(lower, prefix) {
+			raw = strings.TrimSpace(raw[len(prefix):])
+			return raw, raw != ""
+		}
+	}
+	return "", false
+}
+
+func cleanIntersectionStreet(value string) string {
+	value = strings.TrimSpace(value)
+	value = strings.Trim(value, " \t,;:.-–—•·|()[]")
+	fields := strings.Fields(value)
+	if len(fields) > 3 {
+		return ""
+	}
+	return strings.Join(fields, " ")
+}
+
+func validIntersectionStreet(value string) bool {
+	if value == "" || len([]rune(value)) > 30 {
+		return false
+	}
+	for _, r := range value {
+		if !unicode.IsLetter(r) && r != '\'' && r != '’' && r != '-' && r != ' ' {
+			return false
+		}
+	}
+	lower := strings.ToLower(value)
+	for _, word := range strings.Fields(lower) {
+		if intersectionStopWords[word] {
+			return false
+		}
+	}
+	return true
+}
+
 // ExtractNameFromText finds a restaurant name immediately before an address
 // candidate in arbitrary text (profile bio, website text, etc.).
 func ExtractNameFromText(text string) string {
@@ -188,6 +359,7 @@ var cityHashtagSuffixes = []string{
 	"restaurants", "restaurant", "foodies", "foodie", "reviews", "review",
 	"guide", "food", "eats", "life", "blog", "gram", "scene", "spots", "spot",
 }
+var cityHashtagPrefixes = []string{"my", "we", "our", "ilove", "love", "visit", "explore", "discover"}
 
 var cityWordStoplist = map[string]bool{
 	"the": true, "this": true, "that": true, "best": true, "steak": true,
@@ -197,6 +369,8 @@ var cityWordStoplist = map[string]bool{
 	"for": true, "with": true, "our": true, "their": true, "located": true,
 	"visit": true, "menu": true, "food": true, "restaurant": true,
 	"restaurants": true, "featured": true, "recommend": true, "spot": true,
+	"foodies": true, "foodie": true, "eating": true, "eats": true,
+	"yum": true, "yummy": true, "posts": true, "instagram": true,
 }
 
 // CityHints derives likely city/locality tokens from caption, profile, or page
@@ -221,6 +395,12 @@ func CityHints(texts ...string) []string {
 			for _, suffix := range cityHashtagSuffixes {
 				if strings.HasSuffix(stripped, suffix) && len(stripped) > len(suffix) {
 					stripped = strings.TrimSuffix(stripped, suffix)
+					break
+				}
+			}
+			for _, prefix := range cityHashtagPrefixes {
+				if strings.HasPrefix(stripped, prefix) && len(stripped) > len(prefix)+2 {
+					stripped = strings.TrimPrefix(stripped, prefix)
 					break
 				}
 			}

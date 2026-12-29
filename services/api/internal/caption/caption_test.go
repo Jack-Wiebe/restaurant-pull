@@ -185,6 +185,21 @@ func TestFindAddressCandidatesFullAndPartial(t *testing.T) {
 	}
 }
 
+func TestFindAddressCandidatesPreservesFullDirectionals(t *testing.T) {
+	candidates := FindAddressCandidates("Mediterranean food\n1266 Wellington street west Ottawa\nK1Y 3A5")
+	if len(candidates) != 1 {
+		t.Fatalf("FindAddressCandidates() = %+v, want 1", candidates)
+	}
+	if candidates[0].Complete || candidates[0].Address != "1266 Wellington street west" {
+		t.Errorf("candidate = %+v, want partial 1266 Wellington street west", candidates[0])
+	}
+
+	full := FindAddressCandidates("Lunch at West End Grill, 1266 Wellington Street West, Ottawa, ON K1Y 3A5")
+	if len(full) != 1 || !full[0].Complete || full[0].Address != "1266 Wellington Street West, Ottawa, ON K1Y 3A5" {
+		t.Errorf("full candidates = %+v, want full address with West", full)
+	}
+}
+
 func TestFindAddressCandidatesIgnoresMetaDescriptionFalsePositive(t *testing.T) {
 	text := "22K Followers, 784 Following, 625 Posts - See Instagram photos and videos from J's Steak Frites (@jssteakfrites)"
 	if candidates := FindAddressCandidates(text); len(candidates) != 0 {
@@ -212,6 +227,68 @@ func TestCityHintsFromHashtagsAndText(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("CityHints(text) = %v, want toronto", hints)
+	}
+
+	hints = CityHints("A day in Ottawa #MyOttawa #ottawa #ottawaeats #foodies #eating")
+	if len(hints) == 0 || hints[0] != "ottawa" {
+		t.Errorf("CityHints(MyOttawa) = %v, want ottawa first", hints)
+	}
+	for _, hint := range hints {
+		if hint == "myottawa" || hint == "foodies" || hint == "eating" || hint == "ottawaeats" {
+			t.Errorf("CityHints(MyOttawa) kept generic/unstripped hint %q: %v", hint, hints)
+		}
+	}
+}
+
+func TestFindListedCandidates(t *testing.T) {
+	caption := "If you only had one day in Ottawa, here’s where @insta.noodls would take you to eat ⬇️\n\n" +
+		"1) Di Rienzo’s Grocery for their sandwiches (try the Alexi’s Diavolo) \n\n" +
+		"2) @shawarma.almouna beef and chicken mixed shawarma plate\n\n" +
+		"3) @loufastfood for their spicy buffalo chicken & spicy sausages specialty poutine\n\n" +
+		"4) @nagisushiorleans sushi & sashimi combination, kaisen chirashi\n\n" +
+		"5) @mooshuicecream kabocha pumpkin spice cheesecake ice cream sandwich\n\n" +
+		"#MyOttawa #ottawa #ottawaeats #foodies #eating"
+	got := FindListedCandidates(caption)
+	if len(got) != 5 {
+		t.Fatalf("FindListedCandidates() len = %d, want 5: %+v", len(got), got)
+	}
+	if got[0].Name != "Di Rienzo’s Grocery" || got[0].Handle != "" {
+		t.Errorf("candidate[0] = %+v, want Di Rienzo’s Grocery", got[0])
+	}
+	wantHandles := []string{"shawarma.almouna", "loufastfood", "nagisushiorleans", "mooshuicecream"}
+	for i, want := range wantHandles {
+		if got[i+1].Handle != want || got[i+1].Name != "" {
+			t.Errorf("candidate[%d] = %+v, want handle %q", i+1, got[i+1], want)
+		}
+	}
+
+	bullets := FindListedCandidates("- Via Carota is a cozy spot\n• Moo Shu Ice Cream & Kitchen for dessert")
+	if len(bullets) != 2 || bullets[0].Name != "Via Carota" || bullets[1].Name != "Moo Shu Ice Cream & Kitchen" {
+		t.Errorf("bullets = %+v", bullets)
+	}
+	if none := FindListedCandidates("Just a normal caption with @someone"); len(none) != 0 {
+		t.Errorf("non-list candidates = %+v, want none", none)
+	}
+}
+
+func TestFindIntersectionCandidatesFromBio(t *testing.T) {
+	bio := "Family owned since 1987\n📍 Kent & Slater - Mon-Fri from 11-2pm\n📍 Queen & Metcalfe - Mon-Fri from 11-2pm"
+	got := FindIntersectionCandidates(bio)
+	if len(got) != 2 {
+		t.Fatalf("FindIntersectionCandidates() = %+v, want 2", got)
+	}
+	if got[0].First != "Kent" || got[0].Second != "Slater" {
+		t.Errorf("intersection[0] = %+v, want Kent & Slater", got[0])
+	}
+	if got[1].First != "Queen" || got[1].Second != "Metcalfe" {
+		t.Errorf("intersection[1] = %+v, want Queen & Metcalfe", got[1])
+	}
+	if got[0].Query("ottawa") != "Kent / Slater, ottawa" {
+		t.Errorf("query = %q", got[0].Query("ottawa"))
+	}
+	negative := FindIntersectionCandidates("Food & Drink\nSalt and Pepper")
+	if len(negative) != 0 {
+		t.Errorf("negative intersections = %+v, want none", negative)
 	}
 }
 

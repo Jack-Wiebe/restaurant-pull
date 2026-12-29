@@ -15,6 +15,7 @@ export interface ApiClient {
   listFixtures(): Promise<Fixture[]>;
   listSubmissions(): Promise<Submission[]>;
   createSubmission(request: CreateSubmissionRequest): Promise<Submission>;
+  clearSubmissions(): Promise<void>;
 }
 
 export class ApiError extends Error {
@@ -80,6 +81,13 @@ export function createApiClient(baseUrl = "/api"): ApiClient {
         throw toApiError(response.status, error);
       }
       return data;
+    },
+
+    async clearSubmissions() {
+      const { error, response } = await api.DELETE("/v1/submissions");
+      if (!response.ok) {
+        throw toApiError(response.status, error);
+      }
     },
   };
 }

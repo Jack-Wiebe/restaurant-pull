@@ -767,6 +767,194 @@ func TestRunAllTiersFailStoresFailedState(t *testing.T) {
 	}
 }
 
+func TestRunDf3MultiRestaurantRegression(t *testing.T) {
+	captionText := "If you only had one day in Ottawa, here’s where @insta.noodls would take you to eat ⬇️\n\n" +
+		"1) Di Rienzo’s Grocery for their sandwiches (try the Alexi’s Diavolo) \n\n" +
+		"2) @shawarma.almouna beef and chicken mixed shawarma plate\n\n" +
+		"3) @loufastfood for their spicy buffalo chicken & spicy sausages specialty poutine\n\n" +
+		"4) @nagisushiorleans sushi & sashimi combination, kaisen chirashi\n\n" +
+		"5) @mooshuicecream kabocha pumpkin spice cheesecake ice cream sandwich, vietnamese coffee brownie ice cream sandwich\n\n" +
+		"#MyOttawa #ottawa #ottawaeats #foodies #eating"
+	profileFetcher := &fakeProfileFetcher{profiles: map[string]instagram.Profile{
+		"insta.noodls": {Handle: "insta.noodls", FullName: "Clement Leung"},
+		"shawarma.almouna": {
+			Handle:   "shawarma.almouna",
+			FullName: "Posts",
+			Bio:      "Mediterranean food\n1266 Wellington street west Ottawa\nK1Y 3A5",
+			PostCaptions: []string{
+				"Raffle sponsors include @shawarma.almouna; see you at the Bike Café (79 Sparks st)",
+			},
+		},
+		"loufastfood": {
+			Handle:   "loufastfood",
+			FullName: "Lou Fast Food",
+			Bio:      "Family owned since 1987\n📍 Kent & Slater - Mon-Fri from 11-2pm\n📍 Queen & Metcalfe - Mon-Fri from 11-2pm",
+			PostCaptions: []string{
+				"Day 2 - Orleans Poutine Festival\n255 Centrum Blvd\nSaturday 12-9pm",
+			},
+		},
+		"nagisushiorleans": {Handle: "nagisushiorleans", FullName: "Nagi Sushi 🍣", Bio: "Sushi & sashimi"},
+		"mooshuicecream": {
+			Handle:   "mooshuicecream",
+			FullName: "Moo Shu Ice Cream & Kitchen",
+			Bio:      "Ice cream shop\n1130 Wellington St W Ottawa\nK1Y 2Y2",
+		},
+	}}
+	geocoder := &fakeGeocoder{handler: func(query string) (geocode.Location, error) {
+		lower := strings.ToLower(query)
+		switch {
+		case strings.Contains(lower, "1266 wellington street west") && strings.Contains(lower, "ottawa"):
+			return geocode.Location{
+				Latitude:       45.4019,
+				Longitude:      -75.7329,
+				DisplayName:    "Shawarma AL Mouna, 1266, Wellington Street West, Ottawa, Ontario, K1Y 3A5, Canada",
+				ConciseAddress: "1266 Wellington Street West, Ottawa, Ontario K1Y 3A5",
+			}, nil
+		case strings.Contains(lower, "kent / slater") && strings.Contains(lower, "ottawa"):
+			return geocode.Location{
+				Latitude:       45.417977,
+				Longitude:      -75.702665,
+				DisplayName:    "Slater / Kent, Slater Street, Ottawa, Ontario, K1R 7Z0, Canada",
+				ConciseAddress: "Slater Street, Ottawa, Ontario K1R 7Z0",
+			}, nil
+		case strings.Contains(lower, "1130 wellington st w") && strings.Contains(lower, "ottawa"):
+			return geocode.Location{
+				Latitude:       45.4018221,
+				Longitude:      -75.726586,
+				DisplayName:    "Tim Hortons, 1130, Wellington Street West, Ottawa, Ontario, K1Y 2Y2, Canada",
+				ConciseAddress: "1130 Wellington Street West, Ottawa, Ontario K1Y 2Y2",
+			}, nil
+		case strings.Contains(lower, "di rienzo grocery") && strings.Contains(lower, "ottawa"):
+			return geocode.Location{
+				Latitude:       45.3979,
+				Longitude:      -75.7145,
+				DisplayName:    "Di Rienzo Grocery & Deli, 111, Beech Street, Ottawa, Ontario, K1S 4P1, Canada",
+				ConciseAddress: "111 Beech Street, Ottawa, Ontario K1S 4P1",
+			}, nil
+		case strings.Contains(lower, "nagi sushi") && strings.Contains(lower, "ottawa"):
+			return geocode.Location{
+				Latitude:       45.4671691,
+				Longitude:      -75.532491,
+				DisplayName:    "Nagi Sushi, 2208, St. Joseph Boulevard, Ottawa, Ontario, K1C 1C3, Canada",
+				ConciseAddress: "2208 St. Joseph Boulevard, Ottawa, Ontario K1C 1C3",
+			}, nil
+		}
+		return geocode.Location{}, geocode.ErrNoResult
+	}}
+
+	output, err := Run(context.Background(), Input{
+		Payload: api.SharePayload{Url: strPtr("https://www.instagram.com/p/Df3UfaED6Ny/"), Text: &captionText},
+	}, Deps{Fetcher: &fakeFetcher{}, ProfileFetcher: profileFetcher, Geocoder: geocoder})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if output.Status != api.SubmissionStatusResolved {
+		t.Fatalf("status = %q, want resolved; stages=%+v", output.Status, output.Stages)
+	}
+	if len(output.Extractions) != 5 || len(output.Pins) != 5 {
+		t.Fatalf("extractions/pins = %d/%d, want 5/5: extractions=%+v pins=%+v", len(output.Extractions), len(output.Pins), output.Extractions, output.Pins)
+	}
+
+	want := map[string]struct {
+		address  string
+		evidence api.EvidenceType
+	}{
+		"Di Rienzo’s Grocery":         {address: "111 Beech Street, Ottawa, Ontario K1S 4P1", evidence: api.EvidenceTypeNameCitySearch},
+		"Shawarma AL Mouna":           {address: "1266 Wellington Street West, Ottawa, Ontario K1Y 3A5", evidence: api.EvidenceTypeLinkedProfile},
+		"Lou Fast Food":               {address: "Kent & Slater, Ottawa", evidence: api.EvidenceTypeLinkedProfile},
+		"Nagi Sushi 🍣":                {address: "2208 St. Joseph Boulevard, Ottawa, Ontario K1C 1C3", evidence: api.EvidenceTypeNameCitySearch},
+		"Moo Shu Ice Cream & Kitchen": {address: "1130 Wellington Street West, Ottawa, Ontario K1Y 2Y2", evidence: api.EvidenceTypeLinkedProfile},
+	}
+	for _, extraction := range output.Extractions {
+		expectation, ok := want[extraction.RestaurantName]
+		if !ok {
+			t.Errorf("unexpected extraction = %+v", extraction)
+			continue
+		}
+		if extraction.Address != expectation.address || extraction.EvidenceTypeUsed != expectation.evidence {
+			t.Errorf("extraction %q = %+v, want address %q evidence %q", extraction.RestaurantName, extraction, expectation.address, expectation.evidence)
+		}
+		delete(want, extraction.RestaurantName)
+	}
+	if len(want) != 0 {
+		t.Errorf("missing extractions: %+v", want)
+	}
+
+	if len(profileFetcher.handles) != 4 {
+		t.Errorf("profile handles = %v, want 4 restaurant handles (no creator)", profileFetcher.handles)
+	}
+	for _, handle := range profileFetcher.handles {
+		if handle == "insta.noodls" {
+			t.Errorf("creator handle insta.noodls should not be fetched: %v", profileFetcher.handles)
+		}
+	}
+
+	for _, query := range geocoder.queries {
+		lower := strings.ToLower(query)
+		for _, forbidden := range []string{"myottawa", "foodies", "79 sparks", "255 centrum", "clement leung"} {
+			if strings.Contains(lower, forbidden) {
+				t.Errorf("geocoder query %q contains forbidden %q; all queries=%v", query, forbidden, geocoder.queries)
+			}
+		}
+	}
+	for _, extraction := range output.Extractions {
+		if extraction.RestaurantName == "Posts" || extraction.RestaurantName == "Clement Leung" {
+			t.Errorf("invalid extraction name stored: %+v", extraction)
+		}
+		if strings.Contains(extraction.Address, "79 Sparks") || strings.Contains(extraction.Address, "255 Centrum") {
+			t.Errorf("unrelated profile post address stored: %+v", extraction)
+		}
+	}
+
+	var classifySummary string
+	for _, stage := range output.Stages {
+		if stage.Name == api.ClassifyEvidence {
+			classifySummary = stage.Summary
+		}
+	}
+	if !strings.Contains(classifySummary, "5 restaurant candidate(s)") {
+		t.Errorf("classify_evidence summary = %q, want count 5", classifySummary)
+	}
+	for _, label := range []string{"Di Rienzo’s Grocery", "@shawarma.almouna", "@loufastfood", "@nagisushiorleans", "@mooshuicecream"} {
+		if !strings.Contains(classifySummary, label) {
+			t.Errorf("classify_evidence summary %q missing %q", classifySummary, label)
+		}
+	}
+	if strings.Contains(classifySummary, "insta.noodls") {
+		t.Errorf("classify_evidence summary should exclude intro creator mention: %q", classifySummary)
+	}
+}
+
+func TestRunBioIntersectionFallbackExtractionWithoutPinWhenGeocodeFails(t *testing.T) {
+	captionText := "Try @loufastfood #ottawa"
+	profileFetcher := &fakeProfileFetcher{profile: instagram.Profile{
+		Handle:   "loufastfood",
+		FullName: "Lou Fast Food",
+		Bio:      "Family owned since 1987\n📍 Kent & Slater - Mon-Fri from 11-2pm",
+	}}
+	geocoder := &fakeGeocoder{err: geocode.ErrNoResult}
+
+	output, err := Run(context.Background(), Input{
+		Payload: api.SharePayload{Url: strPtr("https://www.instagram.com/p/LouNoPin/"), Text: &captionText},
+	}, Deps{Fetcher: &fakeFetcher{}, ProfileFetcher: profileFetcher, Geocoder: geocoder})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if output.Status != api.SubmissionStatusFailed {
+		t.Errorf("status = %q, want failed without pins", output.Status)
+	}
+	if len(output.Extractions) != 1 || len(output.Pins) != 0 {
+		t.Fatalf("extractions/pins = %d/%d, want 1/0: %+v / %+v", len(output.Extractions), len(output.Pins), output.Extractions, output.Pins)
+	}
+	extraction := output.Extractions[0]
+	if extraction.RestaurantName != "Lou Fast Food" || extraction.Address != "Kent & Slater, Ottawa" || extraction.EvidenceTypeUsed != api.EvidenceTypeLinkedProfile {
+		t.Errorf("extraction = %+v", extraction)
+	}
+	if len(geocoder.queries) == 0 || !strings.Contains(strings.ToLower(geocoder.queries[0]), "kent / slater") {
+		t.Errorf("geocoder queries = %v, want intersection query", geocoder.queries)
+	}
+}
+
 func assertStageNames(t *testing.T, stages []api.PipelineStage, want []api.StageName) {
 	t.Helper()
 	if len(stages) != len(want) {

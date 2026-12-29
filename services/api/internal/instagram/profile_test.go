@@ -47,6 +47,27 @@ func TestParseProfilePageHTMLWithAnonymousTitleAndBio(t *testing.T) {
 	}
 }
 
+func TestParseProfilePageHTMLIgnoresBodyAndSVGTitles(t *testing.T) {
+	html := []byte(`<html><head>
+		<title> (&#064;shawarma.almouna) • Instagram photos and videos</title>
+		<meta property="og:title" content=" (&#064;shawarma.almouna) • Instagram photos and videos" />
+	</head><body>
+		<svg><title>Down chevron icon</title></svg>
+		<div><title>Posts</title></div>
+		<div class="_ap3a _aaco">Mediterranean food<br>1266 Wellington street west Ottawa<br>K1Y 3A5</div>
+	</body></html>`)
+	profile := ParseProfilePageHTML(html, "shawarma.almouna")
+	if profile.FullName != "" {
+		t.Errorf("FullName = %q, want empty for blank profile display name", profile.FullName)
+	}
+	if profile.PageTitle != "(@shawarma.almouna) • Instagram photos and videos" {
+		t.Errorf("PageTitle = %q, want head title only", profile.PageTitle)
+	}
+	if !strings.Contains(profile.Bio, "1266 Wellington street west Ottawa") {
+		t.Errorf("Bio = %q, want address", profile.Bio)
+	}
+}
+
 func TestParseProfileEmbedHTMLFindsIdentityAndCaptions(t *testing.T) {
 	html := []byte(`<html><script>requireLazy(["ServerJS"],function(){var s=(new ServerJS());s.handle({"x":"{\"props\":{\"full_name\":\"J's Steak Frites\",\"username\":\"jssteakfrites\"},\"edge_media_to_caption\":{\"edges\":[{\"node\":{\"text\":\"Halal Steak Night Toronto \\n\\n\\\\ud83d\\\\udccd577 College St.\\n\\nGreat steaks!\"}}]}}"});
 	"y":"{\"edge_media_to_caption\":{\"edges\":[{\"node\":{\"text\":\"Second post caption\"}}]}}"}</script></html>`)

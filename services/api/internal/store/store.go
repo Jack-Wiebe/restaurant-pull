@@ -128,6 +128,19 @@ func (s *Store) Create(sub api.Submission) error {
 	return nil
 }
 
+// Clear removes every stored submission and persists an empty list.
+func (s *Store) Clear() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	next := []api.Submission{}
+	if err := s.writeLocked(next); err != nil {
+		return err
+	}
+	s.submissions = next
+	return nil
+}
+
 func (s *Store) writeLocked(submissions []api.Submission) error {
 	list := api.SubmissionList{Submissions: submissions}
 	data, err := json.MarshalIndent(list, "", "  ")

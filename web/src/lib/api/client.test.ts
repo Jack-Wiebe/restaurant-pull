@@ -50,6 +50,18 @@ describe("api client", () => {
     });
   });
 
+  it("clears stored submissions with DELETE", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const api = createApiClient("http://localhost:3000/api");
+    await api.clearSubmissions();
+
+    const request = fetchMock.mock.calls[0][0] as Request;
+    expect(request.method).toBe("DELETE");
+    expect(request.url).toBe("http://localhost:3000/api/v1/submissions");
+  });
+
   it("throws ApiError with code and message from error responses", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       jsonResponse(

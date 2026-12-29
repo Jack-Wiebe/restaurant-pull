@@ -9,18 +9,20 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"unicode"
 
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/api"
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/caption"
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/dedupe"
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/geocode"
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/instagram"
+	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/naming"
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/website"
 )
 
 const (
 	maxRestaurantResults      = 10
-	maxProfileHandles         = 5
+	maxProfileHandles         = maxRestaurantResults
 	maxWebsiteLinks           = 3
 	maxGeocodeAttemptsPerTier = 10
 	maxHintsPerCandidate      = 3
@@ -105,8 +107,9 @@ type resolution struct {
 }
 
 type candidateOption struct {
-	candidate caption.AddressCandidate
-	name      string
+	candidate    caption.AddressCandidate
+	name         string
+	fallbackName string
 }
 
 type resultCollector struct {
@@ -160,6 +163,99 @@ func (c *resultCollector) hasName(name string) bool {
 		}
 	}
 	return false
+}
+
+type initialCandidate struct {
+	Label   string
+	Name    string
+	Handle  string
+	Address string
+}
+
+type initialClassification struct {
+	Candidates  []initialCandidate
+	Handles     []string
+	ListedNames []string
+}
+
+// classifyCaption builds the initial restaurant candidate list used for the
+// classify_evidence stage summary and for scoping downstream profile/search
+// work. Numbered/bulleted list entries are authoritative when present, which
+// avoids treating intro creator mentions as restaurants.
+func classifyCaption(captionText string) initialClassification {
+	result := initialClassification{}
+	seenCandidates := map[string]bool{}
+	addCandidate := func(candidate initialCandidate) {
+		label := strings.TrimSpace(candidate.Label)
+		if label == "" {
+			return
+		}
+		key := strings.ToLower(naming.NormalizeSearchName(label))
+		if key == "" || seenCandidates[key] {
+			return
+		}
+		seenCandidates[key] = true
+		candidate.Label = label
+		result.Candidates = append(result.Candidates, candidate)
+	}
+	seenHandles := map[string]bool{}
+	addHandle := func(handle string) {
+		handle = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(handle, "@")))
+		if handle == "" || seenHandles[handle] {
+			return
+		}
+		seenHandles[handle] = true
+		result.Handles = append(result.Handles, handle)
+	}
+
+	listed := caption.FindListedCandidates(captionText)
+	if len(listed) > 0 {
+		for _, entry := range listed {
+			if entry.Handle != "" {
+				addHandle(entry.Handle)
+				addCandidate(initialCandidate{Label: "@" + entry.Handle, Handle: entry.Handle})
+				continue
+			}
+			if entry.Name != "" {
+				result.ListedNames = append(result.ListedNames, entry.Name)
+				addCandidate(initialCandidate{Label: entry.Name, Name: entry.Name})
+			}
+		}
+		if len(result.Handles) > maxProfileHandles {
+			result.Handles = result.Handles[:maxProfileHandles]
+		}
+		return result
+	}
+
+	for _, extracted := range caption.ExtractAll(captionText) {
+		if !naming.IsValidRestaurantName(extracted.RestaurantName) {
+			continue
+		}
+		addCandidate(initialCandidate{Label: extracted.RestaurantName, Name: extracted.RestaurantName, Address: extracted.Address})
+	}
+	handles := instagram.ExtractProfileHandles(captionText)
+	if len(handles) > maxProfileHandles {
+		handles = handles[:maxProfileHandles]
+	}
+	for _, handle := range handles {
+		addHandle(handle)
+		if len(result.Candidates) == 0 {
+			addCandidate(initialCandidate{Label: "@" + handle, Handle: handle})
+		}
+	}
+	return result
+}
+
+func formatClassificationSummary(classification initialClassification, evidenceProfile []api.EvidenceType) string {
+	labels := make([]string, 0, len(classification.Candidates))
+	for _, candidate := range classification.Candidates {
+		labels = append(labels, candidate.Label)
+	}
+	summary := fmt.Sprintf("Initial classifier found %d restaurant candidate(s)", len(classification.Candidates))
+	if len(labels) > 0 {
+		summary += ": " + strings.Join(labels, ", ")
+	}
+	return summary + "; evidence profile: " + joinEvidence(evidenceProfile)
 }
 
 type geocodeBudget struct {
@@ -226,10 +322,8 @@ func Run(ctx context.Context, input Input, deps Deps) (Output, error) {
 		stages = append(stages, realStage(api.FetchCaption, api.StageStatusSucceeded, fmt.Sprintf("Fetched caption from Instagram embed (%d characters)", len([]rune(captionText)))))
 	}
 
-	handles := dedupeStrings(instagram.ExtractProfileHandles(captionText))
-	if len(handles) > maxProfileHandles {
-		handles = handles[:maxProfileHandles]
-	}
+	classification := classifyCaption(captionText)
+	handles := classification.Handles
 	captionWebsiteLinks := website.ExtractLinks(captionText)
 	evidenceProfile := []api.EvidenceType{api.EvidenceTypeCaption}
 	if len(handles) > 0 {
@@ -238,7 +332,7 @@ func Run(ctx context.Context, input Input, deps Deps) (Output, error) {
 	if len(captionWebsiteLinks) > 0 {
 		evidenceProfile = appendEvidence(evidenceProfile, api.EvidenceTypeWebsite)
 	}
-	stages = append(stages, realStage(api.ClassifyEvidence, api.StageStatusSucceeded, "Real evidence profile: "+joinEvidence(evidenceProfile)))
+	stages = append(stages, realStage(api.ClassifyEvidence, api.StageStatusSucceeded, formatClassificationSummary(classification, evidenceProfile)))
 
 	collector := &resultCollector{}
 	geocodeErrors := []string{}
@@ -272,6 +366,19 @@ func Run(ctx context.Context, input Input, deps Deps) (Output, error) {
 					item.geocoded = true
 				}
 			}
+			if !naming.IsValidRestaurantName(item.restaurantName) {
+				if item.geocoded {
+					item.restaurantName = naming.PlaceNameFromDisplayName(item.location.DisplayName)
+				}
+				if !naming.IsValidRestaurantName(item.restaurantName) {
+					if item.geocoded {
+						item.restaurantName = naming.PlaceNameFromDisplayName(item.address)
+					}
+				}
+			}
+			if !naming.IsValidRestaurantName(item.restaurantName) {
+				continue
+			}
 			collector.add(item)
 		}
 	} else {
@@ -293,7 +400,11 @@ func Run(ctx context.Context, input Input, deps Deps) (Output, error) {
 			profileWebsiteLinks = outcome.websiteLinks
 			added, duplicates := collector.addAll(outcome.results)
 			if outcome.produced > 0 {
-				profileStage = realStage(api.FetchProfile, api.StageStatusSucceeded, fmt.Sprintf("Profile/embed resolution: %d restaurant candidate(s) (%d new, %d duplicate)", outcome.produced, added, duplicates))
+				summary := fmt.Sprintf("Profile/embed resolution: %d restaurant candidate(s) (%d new, %d duplicate)", outcome.produced, added, duplicates)
+				if len(outcome.notes) > 0 {
+					summary += "; " + strings.Join(limitStrings(outcome.notes, 3), "; ")
+				}
+				profileStage = realStage(api.FetchProfile, api.StageStatusSucceeded, summary)
 			} else {
 				errs := outcome.errors
 				if len(errs) == 0 {
@@ -335,8 +446,8 @@ func Run(ctx context.Context, input Input, deps Deps) (Output, error) {
 	}
 	stages = append(stages, websiteStage)
 
-	// Tier 3: name/city search only for unresolved profile names/handles.
-	tier3Names := buildUnresolvedNameCandidates(handles, profileNamesByHandle, websiteNames, collector)
+	// Tier 3: name/city search only for unresolved caption/profile/website names.
+	tier3Names := buildUnresolvedNameCandidates(classification.ListedNames, handles, profileNamesByHandle, websiteNames, collector)
 	searchStage := realStage(api.SearchNameCity, api.StageStatusSkipped, "No unresolved restaurant name candidates for city search")
 	if len(tier3Names) > 0 {
 		if deps.Geocoder == nil {
@@ -418,6 +529,7 @@ type profileTierOutcome struct {
 	websiteLinks  []string
 	produced      int
 	errors        []string
+	notes         []string
 }
 
 func runProfileTier(ctx context.Context, deps Deps, handles []string, captionText string) profileTierOutcome {
@@ -431,6 +543,12 @@ func runProfileTier(ctx context.Context, deps Deps, handles []string, captionTex
 			continue
 		}
 		profileName := strings.TrimSpace(profile.FullName)
+		if !naming.IsValidRestaurantName(profileName) {
+			if profileName != "" {
+				outcome.notes = append(outcome.notes, fmt.Sprintf("ignored invalid profile name %q for @%s", profileName, handle))
+			}
+			profileName = ""
+		}
 		if profileName != "" {
 			outcome.namesByHandle[handle] = profileName
 		}
@@ -448,7 +566,7 @@ func runProfileTier(ctx context.Context, deps Deps, handles []string, captionTex
 		matchedCaptions := []string{}
 		for _, postCaption := range profile.PostCaptions {
 			lowerCaption := strings.ToLower(postCaption)
-			if strings.Contains(lowerCaption, "@"+lowerHandle) || strings.Contains(lowerCaption, lowerHandle) ||
+			if strings.Contains(lowerCaption, "@"+lowerHandle) ||
 				(lowerName != "" && strings.Contains(lowerCaption, lowerName)) {
 				matchedCaptions = append(matchedCaptions, postCaption)
 			}
@@ -457,7 +575,17 @@ func runProfileTier(ctx context.Context, deps Deps, handles []string, captionTex
 		allProfileTexts = append(allProfileTexts, matchedCaptions...)
 		outcome.hintTexts = append(outcome.hintTexts, allProfileTexts...)
 
-		candidates := collectCandidates(allProfileTexts, profileName, captionText)
+		fallbackName := naming.HumanizeHandle(handle)
+		if !naming.IsValidRestaurantName(fallbackName) {
+			fallbackName = ""
+		}
+		// Prefer bio/meta address clues; only scan post captions when the
+		// profile's own bio/meta yields no address. This avoids event/venue
+		// addresses from posts that merely mention the handle.
+		candidates := collectCandidates(profileTexts, profileName, fallbackName)
+		if len(candidates) == 0 && len(matchedCaptions) > 0 {
+			candidates = collectCandidates(matchedCaptions, profileName, fallbackName)
+		}
 		filtered := make([]candidateOption, 0, len(candidates))
 		for _, candidate := range candidates {
 			if isDuplicateCandidate(seenCandidates, candidate) || isDuplicateCandidate(filtered, candidate) {
@@ -466,16 +594,40 @@ func runProfileTier(ctx context.Context, deps Deps, handles []string, captionTex
 			filtered = append(filtered, candidate)
 		}
 		seenCandidates = append(seenCandidates, filtered...)
-		if len(filtered) == 0 {
-			outcome.errors = append(outcome.errors, fmt.Sprintf("profile @%s had no address clues", handle))
-			continue
-		}
+
 		hints := caption.CityHints(append([]string{captionText}, allProfileTexts...)...)
 		budget := &geocodeBudget{remaining: maxGeocodeAttemptsPerTier}
-		results, errs := resolveCandidates(ctx, deps.Geocoder, filtered, hints, api.EvidenceTypeLinkedProfile, budget)
+		results := []resolution{}
+		if len(filtered) > 0 {
+			var errs []string
+			results, errs = resolveCandidates(ctx, deps.Geocoder, filtered, hints, api.EvidenceTypeLinkedProfile, budget)
+			outcome.errors = append(outcome.errors, errs...)
+		}
+		intersections := caption.FindIntersectionCandidates(profile.Bio)
+		if len(results) == 0 && len(intersections) > 0 {
+			intersectionResults, notes, intersectionErrs := resolveIntersections(ctx, deps.Geocoder, intersections, hints, profileName, handle, budget)
+			if len(intersectionResults) > 0 {
+				results = intersectionResults
+				outcome.notes = append(outcome.notes, notes...)
+			}
+			outcome.errors = append(outcome.errors, intersectionErrs...)
+		}
+		if len(results) == 0 {
+			if len(filtered) == 0 && len(intersections) == 0 {
+				outcome.errors = append(outcome.errors, fmt.Sprintf("profile @%s had no address clues", handle))
+			}
+			continue
+		}
+		if profileName == "" {
+			if resolvedName := strings.TrimSpace(results[0].restaurantName); naming.IsValidRestaurantName(resolvedName) {
+				outcome.namesByHandle[handle] = resolvedName
+				if !strings.EqualFold(resolvedName, fallbackName) {
+					outcome.notes = append(outcome.notes, fmt.Sprintf("validated @%s name as %q", handle, resolvedName))
+				}
+			}
+		}
 		outcome.results = append(outcome.results, results...)
 		outcome.produced += len(results)
-		outcome.errors = append(outcome.errors, errs...)
 	}
 	return outcome
 }
@@ -496,10 +648,14 @@ func runWebsiteTier(ctx context.Context, deps Deps, links []string, captionText 
 			outcome.errors = append(outcome.errors, fmt.Sprintf("%s: %v", shortenURL(link), err))
 			continue
 		}
-		if name := pageName(page); name != "" {
-			outcome.names = append(outcome.names, name)
+		validPageName := pageName(page)
+		if !naming.IsValidRestaurantName(validPageName) {
+			validPageName = ""
 		}
-		candidates := collectPageCandidates(page, "")
+		if validPageName != "" {
+			outcome.names = append(outcome.names, validPageName)
+		}
+		candidates := collectPageCandidates(page, validPageName)
 		filtered := make([]candidateOption, 0, len(candidates))
 		for _, candidate := range candidates {
 			if isDuplicateCandidate(seenCandidates, candidate) || isDuplicateCandidate(filtered, candidate) {
@@ -515,12 +671,6 @@ func runWebsiteTier(ctx context.Context, deps Deps, links []string, captionText 
 		hints := caption.CityHints(captionText, page.Title, page.Description, page.Text)
 		budget := &geocodeBudget{remaining: maxGeocodeAttemptsPerTier}
 		results, errs := resolveCandidates(ctx, deps.Geocoder, filtered, hints, api.EvidenceTypeWebsite, budget)
-		// Prefer a website/structured name when the candidate had no name.
-		for i := range results {
-			if strings.TrimSpace(results[i].restaurantName) == "" {
-				results[i].restaurantName = firstNonEmpty(pageName(page), firstDisplayName(results[i].address))
-			}
-		}
 		outcome.results = append(outcome.results, results...)
 		outcome.produced += len(results)
 		outcome.errors = append(outcome.errors, errs...)
@@ -528,12 +678,12 @@ func runWebsiteTier(ctx context.Context, deps Deps, links []string, captionText 
 	return outcome
 }
 
-func buildUnresolvedNameCandidates(handles []string, profileNames map[string]string, websiteNames []string, collector *resultCollector) []string {
+func buildUnresolvedNameCandidates(listedNames, handles []string, profileNames map[string]string, websiteNames []string, collector *resultCollector) []string {
 	seen := map[string]bool{}
 	names := []string{}
 	add := func(name string) {
 		name = strings.TrimSpace(name)
-		if name == "" {
+		if !naming.IsValidRestaurantName(name) {
 			return
 		}
 		key := dedupe.NormalizeName(name)
@@ -543,11 +693,14 @@ func buildUnresolvedNameCandidates(handles []string, profileNames map[string]str
 		seen[key] = true
 		names = append(names, name)
 	}
+	for _, name := range listedNames {
+		add(name)
+	}
 	for _, handle := range handles {
 		if name := profileNames[handle]; name != "" {
 			add(name)
 		} else {
-			add(humanizeHandle(handle))
+			add(naming.HumanizeHandle(handle))
 		}
 	}
 	for _, name := range websiteNames {
@@ -607,19 +760,23 @@ func nameCityQueries(name string, hints []string) []string {
 	if name == "" {
 		return nil
 	}
+	searchName := naming.NormalizeSearchName(name)
+	if searchName == "" {
+		searchName = name
+	}
 	queries := make([]string, 0, 3)
 	for _, hint := range hints {
 		hint = strings.TrimSpace(hint)
 		if hint == "" {
 			continue
 		}
-		queries = append(queries, name+" "+hint)
+		queries = append(queries, searchName+" "+hint)
 		if len(queries) >= maxHintsPerCandidate {
 			break
 		}
 	}
 	if len(queries) == 0 {
-		queries = append(queries, name)
+		queries = append(queries, searchName)
 	}
 	return queries
 }
@@ -648,9 +805,10 @@ func resolveCandidates(ctx context.Context, geocoder Geocoder, candidates []cand
 					address = option.candidate.Address
 				}
 			}
-			name := strings.TrimSpace(option.name)
-			if name == "" {
-				name = firstDisplayName(address)
+			name := resolveCandidateName(option, location, address)
+			if !naming.IsValidRestaurantName(name) {
+				errorsSeen = append(errorsSeen, fmt.Sprintf("%s: could not validate restaurant name", option.candidate.Address))
+				break
 			}
 			results = append(results, resolution{
 				restaurantName: name,
@@ -708,11 +866,11 @@ func isDuplicateCandidate(existing []candidateOption, next candidateOption) bool
 	return false
 }
 
-func collectCandidates(texts []string, name string, captionText string) []candidateOption {
+func collectCandidates(texts []string, name, fallbackName string) []candidateOption {
 	seen := []candidateOption{}
 	candidates := make([]candidateOption, 0, 4)
-	add := func(candidate caption.AddressCandidate, candidateName string) {
-		option := candidateOption{candidate: candidate, name: candidateName}
+	add := func(candidate caption.AddressCandidate) {
+		option := candidateOption{candidate: candidate, name: name, fallbackName: fallbackName}
 		if isDuplicateCandidate(seen, option) {
 			return
 		}
@@ -721,14 +879,7 @@ func collectCandidates(texts []string, name string, captionText string) []candid
 	}
 	for _, text := range texts {
 		for _, candidate := range caption.FindAddressCandidates(text) {
-			candidateName := name
-			if candidateName == "" {
-				candidateName = caption.ExtractNameFromText(text)
-			}
-			if candidateName == "" {
-				candidateName = caption.ExtractNameFromText(captionText)
-			}
-			add(candidate, candidateName)
+			add(candidate)
 			if len(candidates) >= maxRestaurantResults {
 				return candidates
 			}
@@ -741,7 +892,7 @@ func collectPageCandidates(page website.Page, fallbackName string) []candidateOp
 	seen := []candidateOption{}
 	candidates := make([]candidateOption, 0, 4)
 	add := func(candidate caption.AddressCandidate, name string) {
-		option := candidateOption{candidate: candidate, name: name}
+		option := candidateOption{candidate: candidate, name: name, fallbackName: fallbackName}
 		if isDuplicateCandidate(seen, option) {
 			return
 		}
@@ -755,6 +906,9 @@ func collectPageCandidates(page website.Page, fallbackName string) []candidateOp
 			continue
 		}
 		name := firstNonEmpty(place.Name, fallbackName, pageName(page))
+		if !naming.IsValidRestaurantName(name) {
+			name = ""
+		}
 		for _, candidate := range found {
 			add(candidate, name)
 			if len(candidates) >= maxRestaurantResults {
@@ -765,12 +919,136 @@ func collectPageCandidates(page website.Page, fallbackName string) []candidateOp
 	pageText := strings.Join([]string{page.Title, page.Description, page.Text}, "\n")
 	for _, candidate := range caption.FindAddressCandidates(pageText) {
 		name := firstNonEmpty(fallbackName, pageName(page), caption.ExtractNameFromText(page.Text))
+		if !naming.IsValidRestaurantName(name) {
+			name = ""
+		}
 		add(candidate, name)
 		if len(candidates) >= maxRestaurantResults {
 			return candidates
 		}
 	}
 	return candidates
+}
+
+func resolveCandidateName(option candidateOption, location geocode.Location, address string) string {
+	name := strings.TrimSpace(option.name)
+	if naming.IsValidRestaurantName(name) {
+		return name
+	}
+	if place := naming.PlaceNameFromDisplayName(location.DisplayName); naming.IsValidRestaurantName(place) {
+		return place
+	}
+	if place := naming.PlaceNameFromDisplayName(address); naming.IsValidRestaurantName(place) {
+		return place
+	}
+	if fallback := strings.TrimSpace(option.fallbackName); naming.IsValidRestaurantName(fallback) {
+		return fallback
+	}
+	return ""
+}
+
+func resolveIntersections(ctx context.Context, geocoder Geocoder, intersections []caption.IntersectionCandidate, hints []string, profileName, handle string, budget *geocodeBudget) ([]resolution, []string, []string) {
+	name := strings.TrimSpace(profileName)
+	if !naming.IsValidRestaurantName(name) {
+		name = naming.HumanizeHandle(handle)
+	}
+	if !naming.IsValidRestaurantName(name) {
+		return nil, nil, []string{fmt.Sprintf("profile @%s had an intersection clue but no valid restaurant name", handle)}
+	}
+	if geocoder == nil {
+		return []resolution{{
+			restaurantName: name,
+			address:        intersectionAddress(intersections[0], firstHint(hints)),
+			evidenceType:   api.EvidenceTypeLinkedProfile,
+		}}, []string{fmt.Sprintf("stored @%s bio intersection without pin (geocoder not configured)", handle)}, []string{"geocoder is not configured"}
+	}
+
+	errorsSeen := []string{}
+	for _, intersection := range intersections {
+		queries := make([]string, 0, maxHintsPerCandidate)
+		cityUsed := ""
+		for _, hint := range hints {
+			hint = strings.TrimSpace(hint)
+			if hint == "" {
+				continue
+			}
+			queries = append(queries, intersection.Query(hint))
+			if len(queries) == 1 {
+				cityUsed = hint
+			}
+			if len(queries) >= 2 {
+				break
+			}
+		}
+		if len(queries) == 0 {
+			queries = append(queries, intersection.Query(""))
+		}
+		for i, query := range queries {
+			location, err := geocodeWithBudget(ctx, geocoder, query, budget)
+			if err != nil {
+				errorsSeen = append(errorsSeen, fmt.Sprintf("%s: %v", intersection.Query(""), err))
+				if errors.Is(err, errGeocodeBudget) {
+					return []resolution{{
+						restaurantName: name,
+						address:        intersectionAddress(intersections[0], firstHint(hints)),
+						evidenceType:   api.EvidenceTypeLinkedProfile,
+					}}, []string{fmt.Sprintf("stored @%s bio intersection without pin (geocoding limit reached)", handle)}, errorsSeen
+				}
+				continue
+			}
+			if i == 0 {
+				return []resolution{{
+					restaurantName: name,
+					address:        intersectionAddress(intersection, cityUsed),
+					evidenceType:   api.EvidenceTypeLinkedProfile,
+					location:       location,
+					geocoded:       true,
+				}}, nil, nil
+			}
+			return []resolution{{
+				restaurantName: name,
+				address:        intersectionAddress(intersection, firstHint(hints)),
+				evidenceType:   api.EvidenceTypeLinkedProfile,
+				location:       location,
+				geocoded:       true,
+			}}, nil, nil
+		}
+	}
+	return []resolution{{
+		restaurantName: name,
+		address:        intersectionAddress(intersections[0], firstHint(hints)),
+		evidenceType:   api.EvidenceTypeLinkedProfile,
+	}}, []string{fmt.Sprintf("stored @%s bio intersection without pin (geocode did not resolve)", handle)}, errorsSeen
+}
+
+func firstHint(hints []string) string {
+	for _, hint := range hints {
+		if trimmed := strings.TrimSpace(hint); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}
+
+func intersectionAddress(captionIntersection caption.IntersectionCandidate, city string) string {
+	address := strings.TrimSpace(captionIntersection.First) + " & " + strings.TrimSpace(captionIntersection.Second)
+	if city = strings.TrimSpace(city); city != "" {
+		address += ", " + titleCase(city)
+	}
+	return address
+}
+
+func titleCase(value string) string {
+	words := strings.Fields(value)
+	for i, word := range words {
+		runes := []rune(word)
+		if len(runes) == 0 {
+			continue
+		}
+		runes[0] = unicode.ToUpper(runes[0])
+		words[i] = string(runes)
+	}
+	return strings.Join(words, " ")
 }
 
 func buildOutputs(items []resolution) ([]api.ExtractionResult, []api.MapPin) {
@@ -816,18 +1094,6 @@ func pageName(page website.Page) string {
 		}
 	}
 	return title
-}
-
-func firstDisplayName(address string) string {
-	if idx := strings.Index(address, ","); idx > 0 {
-		return strings.TrimSpace(address[:idx])
-	}
-	return strings.TrimSpace(address)
-}
-
-func humanizeHandle(handle string) string {
-	handle = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(handle)), "@")
-	return strings.ReplaceAll(handle, "_", " ")
 }
 
 func shortenURL(raw string) string {

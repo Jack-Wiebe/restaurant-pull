@@ -229,28 +229,35 @@ func ParseProfilePageHTML(data []byte, handle string) Profile {
 		return profile
 	}
 
-	var walk func(*html.Node)
-	walk = func(node *html.Node) {
+	var walk func(*html.Node, bool)
+	walk = func(node *html.Node, inHead bool) {
 		if node.Type == html.ElementNode {
+			if node.Data == "head" {
+				inHead = true
+			}
 			switch node.Data {
 			case "title":
-				profile.PageTitle = strings.TrimSpace(nodeText(node))
-				if profile.FullName == "" {
-					profile.FullName = displayNameFromTitle(profile.PageTitle, handle)
+				if inHead && profile.PageTitle == "" {
+					profile.PageTitle = strings.TrimSpace(nodeText(node))
+					if profile.FullName == "" {
+						profile.FullName = displayNameFromTitle(profile.PageTitle, handle)
+					}
 				}
 			case "meta":
-				property := attrValue(node, "property")
-				name := attrValue(node, "name")
-				content := attrValue(node, "content")
-				switch {
-				case property == "og:title" || name == "og:title" || name == "twitter:title":
-					if content != "" && profile.FullName == "" {
-						profile.PageTitle = firstNonEmpty(profile.PageTitle, htmlUnescape(content))
-						profile.FullName = displayNameFromTitle(htmlUnescape(content), handle)
-					}
-				case property == "og:description" || name == "description":
-					if content != "" && profile.MetaDescription == "" {
-						profile.MetaDescription = htmlUnescape(content)
+				if inHead {
+					property := attrValue(node, "property")
+					name := attrValue(node, "name")
+					content := attrValue(node, "content")
+					switch {
+					case property == "og:title" || name == "og:title" || name == "twitter:title":
+						if content != "" && profile.FullName == "" {
+							profile.PageTitle = firstNonEmpty(profile.PageTitle, htmlUnescape(content))
+							profile.FullName = displayNameFromTitle(htmlUnescape(content), handle)
+						}
+					case property == "og:description" || name == "description":
+						if content != "" && profile.MetaDescription == "" {
+							profile.MetaDescription = htmlUnescape(content)
+						}
 					}
 				}
 			}
@@ -265,10 +272,10 @@ func ParseProfilePageHTML(data []byte, handle string) Profile {
 			}
 		}
 		for child := node.FirstChild; child != nil; child = child.NextSibling {
-			walk(child)
+			walk(child, inHead)
 		}
 	}
-	walk(doc)
+	walk(doc, false)
 
 	if profile.FullName == "" && profile.PageTitle != "" {
 		profile.FullName = displayNameFromTitle(profile.PageTitle, handle)

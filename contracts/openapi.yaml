@@ -87,6 +87,14 @@ paths:
           $ref: "#/components/responses/UpstreamError"
         default:
           $ref: "#/components/responses/Error"
+    delete:
+      operationId: clearSubmissions
+      summary: Clear all stored submissions and their pins
+      responses:
+        "204":
+          description: All stored submissions were cleared
+        default:
+          $ref: "#/components/responses/Error"
   /v1/submissions/{submissionId}:
     get:
       operationId: getSubmission

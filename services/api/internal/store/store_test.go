@@ -3,6 +3,7 @@ package store
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -97,6 +98,40 @@ func TestStoreListReturnsCopy(t *testing.T) {
 	list[0].Mode = api.SubmissionModeReal
 	if s.List()[0].Mode != api.SubmissionModeMock {
 		t.Error("mutating List() result mutated store state")
+	}
+}
+
+func TestStoreClearRemovesAllSubmissionsAndPersists(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "submissions.json")
+	s, err := New(path)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	if err := s.Create(testSubmission(t, "one", time.Now().UTC())); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Create(testSubmission(t, "two", time.Now().UTC())); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Clear(); err != nil {
+		t.Fatalf("Clear() error = %v", err)
+	}
+	if got := len(s.List()); got != 0 {
+		t.Errorf("List() len after Clear = %d, want 0", got)
+	}
+	reopened, err := New(path)
+	if err != nil {
+		t.Fatalf("New(reopen) error = %v", err)
+	}
+	if got := len(reopened.List()); got != 0 {
+		t.Errorf("reopened List() len after Clear = %d, want 0", got)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read cleared file: %v", err)
+	}
+	if strings.TrimSpace(string(data)) != "{\n  \"submissions\": []\n}" {
+		t.Errorf("cleared file = %q, want empty submissions list", data)
 	}
 }
 

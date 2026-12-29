@@ -50,7 +50,8 @@ export interface paths {
         put?: never;
         /** Capture a share payload and run the mock pipeline */
         post: operations["createSubmission"];
-        delete?: never;
+        /** Clear all stored submissions and their pins */
+        delete: operations["clearSubmissions"];
         options?: never;
         head?: never;
         patch?: never;
@@ -323,6 +324,25 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             502: components["responses"]["UpstreamError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    clearSubmissions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description All stored submissions were cleared */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             default: components["responses"]["Error"];
         };
     };

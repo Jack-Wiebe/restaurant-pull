@@ -375,6 +375,58 @@ func TestListSubmissionsReturnsEmptyArray(t *testing.T) {
 	}
 }
 
+func TestClearSubmissionsRemovesAllStoredSubmissionsAndPins(t *testing.T) {
+	storePath := filepath.Join(t.TempDir(), "submissions.json")
+	ts, catalog := newTestServer(t, storePath)
+	fx, ok := catalog.Get("caption-address")
+	if !ok {
+		t.Fatal("caption-address fixture missing")
+	}
+	var created api.Submission
+	for i := 0; i < 2; i++ {
+		resp, data := doJSONRequest(t, http.MethodPost, ts.URL+"/v1/submissions", api.CreateSubmissionRequest{
+			Payload:    fx.Payload,
+			Simulation: &api.SimulationInput{FixtureId: fx.Id},
+		})
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("POST[%d] status = %d, want 201; body=%s", i, resp.StatusCode, data)
+		}
+		if err := json.Unmarshal(data, &created); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	resp, data := doJSONRequest(t, http.MethodDelete, ts.URL+"/v1/submissions", nil)
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("DELETE status = %d, want 204; body=%s", resp.StatusCode, data)
+	}
+	if len(data) != 0 {
+		t.Errorf("DELETE body = %q, want empty", data)
+	}
+
+	resp, data = doJSONRequest(t, http.MethodGet, ts.URL+"/v1/submissions", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET list status = %d, want 200", resp.StatusCode)
+	}
+	if strings.TrimSpace(string(data)) != `{"submissions":[]}` {
+		t.Errorf("GET list body = %s, want empty submissions", data)
+	}
+	resp, _ = doJSONRequest(t, http.MethodGet, ts.URL+"/v1/submissions/"+created.Id.String(), nil)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Errorf("GET cleared submission status = %d, want 404", resp.StatusCode)
+	}
+
+	ts.Close()
+	restarted, _ := newTestServer(t, storePath)
+	resp, data = doJSONRequest(t, http.MethodGet, restarted.URL+"/v1/submissions", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("restarted list status = %d, want 200", resp.StatusCode)
+	}
+	if strings.TrimSpace(string(data)) != `{"submissions":[]}` {
+		t.Errorf("restarted list body = %s, want cleared store persisted", data)
+	}
+}
+
 func assertErrorCode(t *testing.T, data []byte, wantCode string) {
 	t.Helper()
 	var errResp api.ErrorResponse

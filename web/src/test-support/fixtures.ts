@@ -184,7 +184,7 @@ export function makeRealSubmission(overrides: Partial<Submission> = {}): Submiss
     stages: [
       { name: "capture", status: "succeeded", source: "real", summary: "Captured real share URL" },
       { name: "fetch_caption", status: "succeeded", source: "real", summary: "Fetched caption from Instagram embed" },
-      { name: "classify_evidence", status: "succeeded", source: "real", summary: "Real evidence profile: caption" },
+      { name: "classify_evidence", status: "succeeded", source: "real", summary: "Initial classifier found 1 restaurant candidate(s): Joe's Pizza; evidence profile: caption" },
       { name: "extract_candidate", status: "succeeded", source: "real", summary: "Real caption-address extraction" },
       { name: "fetch_profile", status: "skipped", source: "real", summary: "No @handle or profile link in caption" },
       { name: "fetch_website", status: "skipped", source: "real", summary: "No external website link found" },

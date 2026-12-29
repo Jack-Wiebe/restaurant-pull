@@ -120,6 +120,16 @@ func (s *Server) ListSubmissions(_ context.Context, _ api.ListSubmissionsRequest
 	return api.ListSubmissions200JSONResponse(api.SubmissionList{Submissions: submissions}), nil
 }
 
+func (s *Server) ClearSubmissions(_ context.Context, _ api.ClearSubmissionsRequestObject) (api.ClearSubmissionsResponseObject, error) {
+	if err := s.store.Clear(); err != nil {
+		return api.ClearSubmissionsdefaultJSONResponse{
+			Body:       errorResponse("internal_error", "failed to clear stored submissions"),
+			StatusCode: http.StatusInternalServerError,
+		}, nil
+	}
+	return api.ClearSubmissions204Response{}, nil
+}
+
 func (s *Server) CreateSubmission(ctx context.Context, request api.CreateSubmissionRequestObject) (api.CreateSubmissionResponseObject, error) {
 	if request.Body == nil {
 		return createBadRequest("invalid_request", "request body is required"), nil

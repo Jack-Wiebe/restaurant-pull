@@ -385,6 +385,9 @@ type ServerInterface interface {
 	// GetFixtureMedia Get a fixture media asset
 	// (GET /v1/fixtures/{fixtureId}/media/{assetId})
 	GetFixtureMedia(w http.ResponseWriter, r *http.Request, fixtureId string, assetId string)
+	// ClearSubmissions Clear all stored submissions and their pins
+	// (DELETE /v1/submissions)
+	ClearSubmissions(w http.ResponseWriter, r *http.Request)
 	// ListSubmissions List stored submissions, newest first
 	// (GET /v1/submissions)
 	ListSubmissions(w http.ResponseWriter, r *http.Request)
@@ -445,6 +448,20 @@ func (siw *ServerInterfaceWrapper) GetFixtureMedia(w http.ResponseWriter, r *htt
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetFixtureMedia(w, r, fixtureId, assetId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ClearSubmissions operation middleware
+func (siw *ServerInterfaceWrapper) ClearSubmissions(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ClearSubmissions(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -630,6 +647,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/fixtures", wrapper.ListFixtures)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/fixtures/{fixtureId}/media/{assetId}", wrapper.GetFixtureMedia)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/submissions", wrapper.ClearSubmissions)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/submissions", wrapper.ListSubmissions)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/submissions", wrapper.CreateSubmission)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/submissions/{submissionId}", wrapper.GetSubmission)
@@ -732,6 +750,38 @@ type GetFixtureMediadefaultJSONResponse struct {
 }
 
 func (response GetFixtureMediadefaultJSONResponse) VisitGetFixtureMediaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ClearSubmissionsRequestObject struct {
+}
+
+type ClearSubmissionsResponseObject interface {
+	VisitClearSubmissionsResponse(w http.ResponseWriter) error
+}
+
+type ClearSubmissions204Response struct {
+}
+
+func (response ClearSubmissions204Response) VisitClearSubmissionsResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type ClearSubmissionsdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ClearSubmissionsdefaultJSONResponse) VisitClearSubmissionsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -909,6 +959,9 @@ type StrictServerInterface interface {
 	// GetFixtureMedia Get a fixture media asset
 	// (GET /v1/fixtures/{fixtureId}/media/{assetId})
 	GetFixtureMedia(ctx context.Context, request GetFixtureMediaRequestObject) (GetFixtureMediaResponseObject, error)
+	// ClearSubmissions Clear all stored submissions and their pins
+	// (DELETE /v1/submissions)
+	ClearSubmissions(ctx context.Context, request ClearSubmissionsRequestObject) (ClearSubmissionsResponseObject, error)
 	// ListSubmissions List stored submissions, newest first
 	// (GET /v1/submissions)
 	ListSubmissions(ctx context.Context, request ListSubmissionsRequestObject) (ListSubmissionsResponseObject, error)
@@ -1006,6 +1059,30 @@ func (sh *strictHandler) GetFixtureMedia(w http.ResponseWriter, r *http.Request,
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetFixtureMediaResponseObject); ok {
 		if err := validResponse.VisitGetFixtureMediaResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ClearSubmissions operation middleware
+func (sh *strictHandler) ClearSubmissions(w http.ResponseWriter, r *http.Request) {
+	var request ClearSubmissionsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ClearSubmissions(ctx, request.(ClearSubmissionsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ClearSubmissions")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ClearSubmissionsResponseObject); ok {
+		if err := validResponse.VisitClearSubmissionsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

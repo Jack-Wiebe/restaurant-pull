@@ -488,6 +488,27 @@ select:focus {
   color: var(--muted);
 }
 
+.clear-button {
+  border: 1px solid rgb(161 42 31 / 28%);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--danger);
+  padding: 0.4rem 0.65rem;
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.clear-button:hover:not(:disabled) {
+  background: var(--danger-bg);
+}
+
+.clear-button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .submission-list {
   list-style: none;
   margin: 0;
