@@ -23,7 +23,7 @@ var (
 
 	genericCountPattern = regexp.MustCompile(`(?i)^\d[\d,.\s]*(posts?|followers?|following)$`)
 	addressLikePattern  = regexp.MustCompile(`(?i)^\d+[A-Za-z]?(?:\s+|,\s*).*\b(street|st|road|rd|avenue|ave|boulevard|blvd|drive|dr|lane|ln|way|court|ct|place|pl|highway|hwy|parkway|pkwy|terrace|ter|circle|cir|trail|trl|square|sq|loop|alley|aly)\.?(?:\s+(north|south|east|west|n|s|e|w|ne|nw|se|sw))?$`)
-	streetLikePattern   = regexp.MustCompile(`(?i)^.*\b(street|st|road|rd|avenue|ave|boulevard|blvd|drive|dr|lane|ln|way|court|ct|place|pl|highway|hwy|parkway|pkwy|terrace|ter|circle|cir|trail|trl|square|sq|loop|alley|aly)\.?(?:\s+(north|south|east|west|n|s|e|w|ne|nw|se|sw))?$`)
+	streetLikePattern   = regexp.MustCompile(`(?i)^.*\b(street|st|road|rd|avenue|ave|boulevard|blvd|drive|dr|lane|ln|highway|hwy|parkway|pkwy|terrace|ter|circle|cir|trail|trl|loop|alley|aly)\.?(?:\s+(north|south|east|west|n|s|e|w|ne|nw|se|sw))?$`)
 	possessivePattern   = regexp.MustCompile(`(?i)['’]s\b`)
 )
 

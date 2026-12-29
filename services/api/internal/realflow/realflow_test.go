@@ -15,15 +15,16 @@ import (
 
 type fakeFetcher struct {
 	caption string
+	author  string
 	err     error
 	called  bool
 	gotURL  string
 }
 
-func (f *fakeFetcher) FetchCaption(_ context.Context, rawURL string) (string, error) {
+func (f *fakeFetcher) FetchPost(_ context.Context, rawURL string) (instagram.PostContent, error) {
 	f.called = true
 	f.gotURL = rawURL
-	return f.caption, f.err
+	return instagram.PostContent{Caption: f.caption, AuthorHandle: f.author}, f.err
 }
 
 type fakeGeocoder struct {
@@ -615,6 +616,118 @@ func TestRunWebsiteMultipleStructuredAddresses(t *testing.T) {
 	}
 }
 
+func TestRunDhdcListedRestaurantsFairNameCitySearchAndValidation(t *testing.T) {
+	captionText := "6 must-try restaurants in Toronto for 2027 Part 1 🇨🇦\n\n" +
+		"1. Crosstown Craft Barbeque\n2. Gorditas Mexicanas, Plaza Latina\n3. Brasas Churrasqueira\n" +
+		"4. Il Postino Ristorante\n5. Fuego’s\n6. The Sandwich King\n\n" +
+		"Save this for 2027. Part 2 next 👀\n\n#toronto #torontofood #torontoeats #gtafood #bestfoodtoronto"
+	geocoder := &fakeGeocoder{handler: func(query string) (geocode.Location, error) {
+		lower := strings.ToLower(query)
+		switch {
+		case strings.Contains(lower, "fuego's toronto"):
+			return geocode.Location{
+				Latitude:       43.6777,
+				Longitude:      -79.3395,
+				DisplayName:    "Fuego's, Danforth Avenue, The Pocket, Toronto, Ontario, M4J 1L9, Canada",
+				ConciseAddress: "Danforth Avenue, Toronto, Ontario M4J 1L9",
+			}, nil
+		case strings.Contains(lower, "plaza latina toronto"):
+			return geocode.Location{
+				Latitude:       43.7536,
+				Longitude:      -79.5446,
+				DisplayName:    "Plaza Latina, Milvan Drive, Toronto, Ontario, M9M 2A8, Canada",
+				ConciseAddress: "Milvan Drive, Toronto, Ontario M9M 2A8",
+			}, nil
+		case strings.Contains(lower, "the sandwich king toronto"):
+			return geocode.Location{
+				Latitude:       43.6487,
+				Longitude:      -79.3960,
+				DisplayName:    "The Sandwich Table, Richmond Street West, Toronto, Ontario, M5V 1X2, Canada",
+				ConciseAddress: "Richmond Street West, Toronto, Ontario M5V 1X2",
+			}, nil
+		}
+		return geocode.Location{}, geocode.ErrNoResult
+	}}
+
+	output, err := Run(context.Background(), Input{
+		Payload: api.SharePayload{Url: strPtr("https://www.instagram.com/p/Dhdc32ntHwc/"), Text: &captionText},
+	}, Deps{Fetcher: &fakeFetcher{}, Geocoder: geocoder})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if output.Status != api.SubmissionStatusResolved || len(output.Extractions) != 2 || len(output.Pins) != 2 {
+		t.Fatalf("status/extractions/pins = %q/%d/%d, want resolved/2/2: extractions=%+v stages=%+v", output.Status, len(output.Extractions), len(output.Pins), output.Extractions, output.Stages)
+	}
+	want := map[string]string{
+		"Fuego’s":      "Danforth Avenue, Toronto, Ontario M4J 1L9",
+		"Plaza Latina": "Milvan Drive, Toronto, Ontario M9M 2A8",
+	}
+	for _, extraction := range output.Extractions {
+		address, ok := want[extraction.RestaurantName]
+		if !ok {
+			t.Errorf("unexpected extraction = %+v", extraction)
+			continue
+		}
+		if extraction.Address != address || extraction.EvidenceTypeUsed != api.EvidenceTypeNameCitySearch {
+			t.Errorf("extraction %q = %+v, want address %q evidence name_city_search", extraction.RestaurantName, extraction, address)
+		}
+		delete(want, extraction.RestaurantName)
+	}
+	if len(want) != 0 {
+		t.Errorf("missing extractions: %+v", want)
+	}
+
+	for _, expected := range []string{
+		"crosstown craft barbeque toronto",
+		"gorditas mexicanas",
+		"brasa",
+		"il postino ristorante toronto",
+		"fuego's toronto",
+		"the sandwich king toronto",
+		"plaza latina toronto",
+	} {
+		found := false
+		for _, query := range geocoder.queries {
+			if strings.Contains(strings.ToLower(query), expected) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("geocoder queries missing %q: %v", expected, geocoder.queries)
+		}
+	}
+	if len(geocoder.queries) > maxGeocodeAttemptsPerTier {
+		t.Errorf("geocoder queries = %d, want <= %d", len(geocoder.queries), maxGeocodeAttemptsPerTier)
+	}
+
+	var searchSummary string
+	for _, stage := range output.Stages {
+		if stage.Name == api.SearchNameCity {
+			searchSummary = stage.Summary
+		}
+	}
+	if !strings.Contains(searchSummary, "2 restaurant candidate(s)") {
+		t.Errorf("search_name_city summary = %q, want resolved count 2", searchSummary)
+	}
+	for _, unresolved := range []string{"Crosstown Craft Barbeque", "Brasas Churrasqueira", "Il Postino Ristorante", "The Sandwich King"} {
+		if !strings.Contains(searchSummary, unresolved) {
+			t.Errorf("search_name_city summary %q missing unresolved %q", searchSummary, unresolved)
+		}
+	}
+	if strings.Count(searchSummary, "Crosstown Craft Barbeque") != 1 {
+		t.Errorf("search_name_city summary repeated first candidate: %q", searchSummary)
+	}
+	if strings.Contains(searchSummary, "The Sandwich Table") {
+		t.Errorf("search_name_city summary includes rejected mismatch: %q", searchSummary)
+	}
+	for _, extraction := range output.Extractions {
+		if strings.Contains(extraction.RestaurantName, "Sandwich") || strings.Contains(extraction.Address, "Richmond Street") {
+			t.Errorf("mismatched name/city result was stored: %+v", extraction)
+		}
+	}
+}
+
 func TestRunMultipleNameCitySearches(t *testing.T) {
 	captionText := "Try @spota and @spotb #toronto"
 	profileFetcher := &fakeProfileFetcher{profiles: map[string]instagram.Profile{
@@ -1004,6 +1117,11 @@ func TestRunInfersBrandHashtagProfileWhenCaptionHasNoHandle(t *testing.T) {
 			MetaDescription: "30K Followers, 494 Following, 259 Posts - Lambo’s Deli (@lambosdeli) on Instagram: \"From our deli to your belly\n" +
 				"📍 Dundas West: 176 Bellwoods Ave.\n📍 Leslieville: 1372 Queen St. E.\"",
 		},
+		"billyloveofficial": {
+			Handle:   "billyloveofficial",
+			FullName: "William Lovatsis",
+			Bio:      "999 Wrong St, Toronto, ON M5V 1A1",
+		},
 		"torontofood": {Handle: "torontofood", FullName: "Toronto Food", Bio: "123 Fake St, Toronto, ON M5V 1A1"},
 	}}
 	geocoder := &fakeGeocoder{handler: func(query string) (geocode.Location, error) {
@@ -1028,19 +1146,19 @@ func TestRunInfersBrandHashtagProfileWhenCaptionHasNoHandle(t *testing.T) {
 	}}
 
 	output, err := Run(context.Background(), Input{
-		Payload: api.SharePayload{Url: strPtr("https://www.instagram.com/p/CvAonmztJ8-/"), Text: &captionText},
-	}, Deps{Fetcher: &fakeFetcher{}, ProfileFetcher: profileFetcher, Geocoder: geocoder})
+		Payload: api.SharePayload{Url: strPtr("https://www.instagram.com/p/CvAonmztJ8-/")},
+	}, Deps{Fetcher: &fakeFetcher{caption: captionText, author: "billyloveofficial"}, ProfileFetcher: profileFetcher, Geocoder: geocoder})
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
 	if len(profileFetcher.handles) != 1 || profileFetcher.handles[0] != "lambosdeli" {
-		t.Errorf("profile handles = %v, want [lambosdeli] only", profileFetcher.handles)
+		t.Errorf("profile handles = %v, want [lambosdeli] only (creator author must not be inferred)", profileFetcher.handles)
 	}
 	if output.Status != api.SubmissionStatusResolved || len(output.Extractions) != 2 || len(output.Pins) != 2 {
 		t.Fatalf("status/extractions/pins = %q/%d/%d, want resolved/2/2: %+v stages=%+v", output.Status, len(output.Extractions), len(output.Pins), output.Extractions, output.Stages)
 	}
 	wantAddresses := map[string]bool{
-		"176 Bellwoods Avenue, Toronto, Ontario M6J 2K6":    false,
+		"176 Bellwoods Avenue, Toronto, Ontario M6J 2K6":   false,
 		"1372 Queen Street East, Toronto, Ontario M4L 1E2": false,
 	}
 	for _, extraction := range output.Extractions {
@@ -1126,10 +1244,10 @@ func TestRunDirectProfileURLResolvesMultipleLocations(t *testing.T) {
 func TestRunWebsiteFollowsLocationPagesForMultipleBranches(t *testing.T) {
 	captionText := "Check out @spot #toronto"
 	profileFetcher := &fakeProfileFetcher{profile: instagram.Profile{
-		Handle:        "spot",
-		FullName:      "Spot",
-		WebsiteLinks:  []string{"https://spot.example/"},
-		PostCaptions:  nil,
+		Handle:          "spot",
+		FullName:        "Spot",
+		WebsiteLinks:    []string{"https://spot.example/"},
+		PostCaptions:    nil,
 		MetaDescription: "Spot",
 	}}
 	pages := map[string]website.Page{
@@ -1189,6 +1307,75 @@ func TestRunWebsiteFollowsLocationPagesForMultipleBranches(t *testing.T) {
 		if strings.Contains(fetched, "other.example") || strings.HasSuffix(fetched, "/about") {
 			t.Errorf("website fetch followed unrelated link %q; all=%v", fetched, websiteFetcher.urls)
 		}
+	}
+}
+
+func TestRunDgSkAuthorProfileAndPartialCaptionAddress(t *testing.T) {
+	captionText := "Three of our chef's Cory’s favourite pastas: squash pasta in brown butter, a rich lasagna with a crispy top, and lobster scarpinocc topped with caviar.\n\n" +
+		"📍 9 Church Street, Toronto\nReservations via the link in bio.\n\n" +
+		"#NotteRistorante #TorontoEats #ItalianRestaurantToronto"
+	profileFetcher := &fakeProfileFetcher{profile: instagram.Profile{
+		Handle:   "notte.ristorante",
+		FullName: "Notte Ristorante",
+	}}
+	geocoder := &fakeGeocoder{handler: func(query string) (geocode.Location, error) {
+		lower := strings.ToLower(query)
+		if strings.Contains(lower, "9 church") && strings.Contains(lower, "toronto") {
+			return geocode.Location{
+				Latitude:       43.6508,
+				Longitude:      -79.3755,
+				DisplayName:    "Amano Trattoria, 9, Church Street, Toronto, Ontario, M5E 1M2, Canada",
+				ConciseAddress: "9 Church Street, Toronto, Ontario M5E 1M2",
+			}, nil
+		}
+		return geocode.Location{}, geocode.ErrNoResult
+	}}
+
+	output, err := Run(context.Background(), Input{
+		Payload: api.SharePayload{Url: strPtr("https://www.instagram.com/p/DgSkZO7svba/")},
+	}, Deps{
+		Fetcher:        &fakeFetcher{caption: captionText, author: "notte.ristorante"},
+		ProfileFetcher: profileFetcher,
+		Geocoder:       geocoder,
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if len(profileFetcher.handles) != 1 || profileFetcher.handles[0] != "notte.ristorante" {
+		t.Errorf("profile handles = %v, want [notte.ristorante]", profileFetcher.handles)
+	}
+	if output.Status != api.SubmissionStatusResolved || len(output.Extractions) != 1 || len(output.Pins) != 1 {
+		t.Fatalf("status/extractions/pins = %q/%d/%d, want resolved/1/1: extractions=%+v stages=%+v", output.Status, len(output.Extractions), len(output.Pins), output.Extractions, output.Stages)
+	}
+	extraction := output.Extractions[0]
+	if extraction.RestaurantName != "Notte Ristorante" ||
+		extraction.Address != "9 Church Street, Toronto, Ontario M5E 1M2" ||
+		extraction.EvidenceTypeUsed != api.EvidenceTypeLinkedProfile {
+		t.Errorf("extraction = %+v, want Notte Ristorante at 9 Church Street with linked_profile", extraction)
+	}
+	if strings.Contains(extraction.RestaurantName, "Amano") {
+		t.Errorf("geocoder amenity name leaked into extraction: %+v", extraction)
+	}
+	var classifySummary, extractSummary string
+	for _, stage := range output.Stages {
+		switch stage.Name {
+		case api.ClassifyEvidence:
+			classifySummary = stage.Summary
+		case api.ExtractCandidate:
+			extractSummary = stage.Summary
+		}
+	}
+	if !strings.Contains(classifySummary, "1 restaurant candidate(s): @notte.ristorante") || !strings.Contains(classifySummary, "linked_profile") {
+		t.Errorf("classify_evidence summary = %q, want author candidate @notte.ristorante with linked_profile", classifySummary)
+	}
+	if !strings.Contains(strings.ToLower(extractSummary), "partial") {
+		t.Errorf("extract_candidate summary = %q, want partial address clue note", extractSummary)
+	}
+	if stageStatus(output.Stages, api.FetchProfile) != api.StageStatusSucceeded {
+		t.Errorf("fetch_profile should succeed: %+v", output.Stages)
+	}
+	if stageStatus(output.Stages, api.SearchNameCity) != api.StageStatusSkipped {
+		t.Errorf("search_name_city should be skipped: %+v", output.Stages)
 	}
 }
 

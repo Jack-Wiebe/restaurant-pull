@@ -445,15 +445,16 @@ func strPtr(v string) *string { return &v }
 
 type fakeFetcher struct {
 	caption string
+	author  string
 	err     error
 	calls   int
 	lastURL string
 }
 
-func (f *fakeFetcher) FetchCaption(_ context.Context, rawURL string) (string, error) {
+func (f *fakeFetcher) FetchPost(_ context.Context, rawURL string) (instagram.PostContent, error) {
 	f.calls++
 	f.lastURL = rawURL
-	return f.caption, f.err
+	return instagram.PostContent{Caption: f.caption, AuthorHandle: f.author}, f.err
 }
 
 type fakeGeocoder struct {

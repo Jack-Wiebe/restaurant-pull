@@ -455,20 +455,26 @@ var cityWordStoplist = map[string]bool{
 }
 
 // CityHints derives likely city/locality tokens from caption, profile, or page
-// text. Hashtag-derived hints are prioritized before capitalized words.
+// text. Hashtag-derived hints are prioritized and, when present, are used
+// without falling through to arbitrary capitalized caption words. Hashtags
+// that merely contain another city hint (for example #bestfoodtoronto when
+// #toronto is present) are ignored.
 func CityHints(texts ...string) []string {
 	seen := make(map[string]bool)
 	hints := make([]string, 0, 4)
-	add := func(value string) {
+	add := func(value string) bool {
 		value = strings.ToLower(strings.TrimSpace(value))
 		value = strings.Trim(value, ".,;:!?()[]{}#")
 		if len([]rune(value)) < 4 || seen[value] || cityWordStoplist[value] {
-			return
+			return false
 		}
 		seen[value] = true
 		hints = append(hints, value)
+		return true
 	}
 
+	rawHashtagHints := make([]string, 0, 4)
+	rawSeen := map[string]bool{}
 	for _, text := range texts {
 		for _, match := range hashtagPattern.FindAllStringSubmatch(text, -1) {
 			token := strings.ToLower(match[1])
@@ -485,12 +491,38 @@ func CityHints(texts ...string) []string {
 					break
 				}
 			}
-			add(stripped)
+			stripped = strings.ToLower(strings.Trim(stripped, ".,;:!?()[]{}#"))
+			if len([]rune(stripped)) < 4 || rawSeen[stripped] || cityWordStoplist[stripped] {
+				continue
+			}
+			rawSeen[stripped] = true
+			rawHashtagHints = append(rawHashtagHints, stripped)
 		}
 	}
-	for _, text := range texts {
-		for _, match := range capitalizedPattern.FindAllStringSubmatch(text, -1) {
-			add(match[1])
+	hashtagCount := 0
+	for i, token := range rawHashtagHints {
+		composite := false
+		for j, other := range rawHashtagHints {
+			if i == j || len([]rune(other)) < 4 {
+				continue
+			}
+			if token != other && strings.Contains(token, other) {
+				composite = true
+				break
+			}
+		}
+		if composite {
+			continue
+		}
+		if add(token) {
+			hashtagCount++
+		}
+	}
+	if hashtagCount == 0 {
+		for _, text := range texts {
+			for _, match := range capitalizedPattern.FindAllStringSubmatch(text, -1) {
+				add(match[1])
+			}
 		}
 	}
 	if len(hints) > 8 {

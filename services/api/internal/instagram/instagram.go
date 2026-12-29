@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
@@ -17,6 +18,13 @@ import (
 
 // ErrUnsupportedURL indicates the input is not a public Instagram post, reel, or profile URL.
 var ErrUnsupportedURL = errors.New("unsupported Instagram URL")
+
+// PostContent is the public caption and author handle extracted from an
+// Instagram post/reel embed page.
+type PostContent struct {
+	Caption      string
+	AuthorHandle string
+}
 
 // FetchError describes a failed caption fetch from the Instagram embed page.
 type FetchError struct {
@@ -133,12 +141,21 @@ func NewEmbedFetcher(userAgent string) *EmbedFetcher {
 
 // FetchCaption fetches and parses the caption for a public Instagram post/reel URL.
 func (f *EmbedFetcher) FetchCaption(ctx context.Context, rawURL string) (string, error) {
-	parsed, err := ParseURL(rawURL)
+	content, err := f.FetchPost(ctx, rawURL)
 	if err != nil {
 		return "", err
 	}
+	return content.Caption, nil
+}
+
+// FetchPost fetches the public caption and author handle for a post/reel URL.
+func (f *EmbedFetcher) FetchPost(ctx context.Context, rawURL string) (PostContent, error) {
+	parsed, err := ParseURL(rawURL)
+	if err != nil {
+		return PostContent{}, err
+	}
 	if parsed.Kind == "profile" {
-		return "", &FetchError{Reason: "profile URLs do not have a caption"}
+		return PostContent{}, &FetchError{Reason: "profile URLs do not have a caption"}
 	}
 
 	baseURL := strings.TrimRight(f.BaseURL, "/")
@@ -156,7 +173,7 @@ func (f *EmbedFetcher) FetchCaption(ctx context.Context, rawURL string) (string,
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+parsed.EmbedPath, nil)
 	if err != nil {
-		return "", &FetchError{Reason: "could not build embed request", Err: err}
+		return PostContent{}, &FetchError{Reason: "could not build embed request", Err: err}
 	}
 	userAgent := strings.TrimSpace(f.UserAgent)
 	if userAgent == "" {
@@ -167,27 +184,62 @@ func (f *EmbedFetcher) FetchCaption(ctx context.Context, rawURL string) (string,
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", &FetchError{Reason: "network error", Err: err}
+		return PostContent{}, &FetchError{Reason: "network error", Err: err}
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return "", &FetchError{Reason: fmt.Sprintf("Instagram returned HTTP %d", resp.StatusCode)}
+		return PostContent{}, &FetchError{Reason: fmt.Sprintf("Instagram returned HTTP %d", resp.StatusCode)}
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
-		return "", &FetchError{Reason: "could not read response", Err: err}
+		return PostContent{}, &FetchError{Reason: "could not read response", Err: err}
 	}
 	if int64(len(body)) > maxBytes {
-		return "", &FetchError{Reason: "response exceeded size limit"}
+		return PostContent{}, &FetchError{Reason: "response exceeded size limit"}
 	}
 
-	caption, err := ParseCaptionHTML(body)
+	content, err := ParsePostHTML(body)
 	if err != nil {
-		return "", &FetchError{Reason: err.Error()}
+		return PostContent{}, &FetchError{Reason: err.Error()}
 	}
-	return caption, nil
+	return content, nil
+}
+
+// ParsePostHTML extracts the caption and public author handle from an embed page.
+func ParsePostHTML(data []byte) (PostContent, error) {
+	caption, err := ParseCaptionHTML(data)
+	if err != nil {
+		return PostContent{}, err
+	}
+	return PostContent{Caption: caption, AuthorHandle: parsePostAuthorHandle(data)}, nil
+}
+
+var (
+	postAuthorHTMLPattern = regexp.MustCompile(`(?is)class="[^"]*UsernameText[^"]*"[^>]*>\s*([^<]+?)\s*<`)
+	postAuthorJSONPattern = regexp.MustCompile(`\\?"username\\?"\s*:\s*\\?"([A-Za-z0-9._]{1,30})\\?"`)
+	postAuthorURLPattern  = regexp.MustCompile(`(?i)href="https?://(?:www\.)?instagram\.com/([A-Za-z0-9._]{1,30})/\?[^"]*utm_source=ig_embed[^"]*"[^>]*class="[^"]*Username`)
+)
+
+func parsePostAuthorHandle(data []byte) string {
+	raw := string(data)
+	candidates := []string{}
+	if match := postAuthorHTMLPattern.FindStringSubmatch(raw); len(match) > 1 {
+		candidates = append(candidates, html.UnescapeString(match[1]))
+	}
+	if match := postAuthorJSONPattern.FindStringSubmatch(raw); len(match) > 1 {
+		candidates = append(candidates, match[1])
+	}
+	if match := postAuthorURLPattern.FindStringSubmatch(raw); len(match) > 1 {
+		candidates = append(candidates, match[1])
+	}
+	for _, candidate := range candidates {
+		if handle, err := normalizeHandle(candidate); err == nil {
+			return handle
+		}
+	}
+	return ""
 }
 
 // ParseCaptionHTML extracts the caption text from an Instagram embed page.

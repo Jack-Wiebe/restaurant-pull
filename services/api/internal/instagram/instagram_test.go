@@ -162,6 +162,32 @@ func TestParseCaptionHTMLUnescapesJSWrapper(t *testing.T) {
 	}
 }
 
+func TestParsePostHTMLFindsCaptionAndAuthorHandle(t *testing.T) {
+	html := []byte(`<html><body>
+		<span class="UsernameText">notte.ristorante</span>
+		<script>{"edge_media_to_caption":{"edges":[{"node":{"text":"Three pastas\n📍 9 Church Street, Toronto"}}]}}</script>
+	</body></html>`)
+	content, err := ParsePostHTML(html)
+	if err != nil {
+		t.Fatalf("ParsePostHTML() error = %v", err)
+	}
+	if content.Caption != "Three pastas\n📍 9 Church Street, Toronto" {
+		t.Errorf("Caption = %q", content.Caption)
+	}
+	if content.AuthorHandle != "notte.ristorante" {
+		t.Errorf("AuthorHandle = %q, want notte.ristorante", content.AuthorHandle)
+	}
+
+	jsonOnly := []byte(`<script>{"edge_media_to_caption":{"edges":[{"node":{"text":"Lunch"}}]},"contextJSON":"{\"username\":\"Lambo_Official\"}"}</script>`)
+	content, err = ParsePostHTML(jsonOnly)
+	if err != nil {
+		t.Fatalf("ParsePostHTML(json) error = %v", err)
+	}
+	if content.AuthorHandle != "lambo_official" {
+		t.Errorf("AuthorHandle(json) = %q, want lambo_official", content.AuthorHandle)
+	}
+}
+
 func TestParseCaptionHTMLFailures(t *testing.T) {
 	tests := []struct {
 		name string

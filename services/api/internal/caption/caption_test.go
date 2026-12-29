@@ -271,6 +271,34 @@ func TestFindListedCandidates(t *testing.T) {
 	}
 }
 
+func TestCityHintsIgnoreCaptionListWordsAndCompositeTags(t *testing.T) {
+	caption := "6 must-try restaurants in Toronto for 2027 Part 1 🇨🇦\n\n" +
+		"1. Crosstown Craft Barbeque\n2. Gorditas Mexicanas, Plaza Latina\n3. Brasas Churrasqueira\n" +
+		"4. Il Postino Ristorante\n5. Fuego’s\n6. The Sandwich King\n\n" +
+		"Save this for 2027. Part 2 next 👀\n\n#toronto #torontofood #torontoeats #gtafood #bestfoodtoronto"
+	hints := CityHints(caption)
+	if len(hints) != 1 || hints[0] != "toronto" {
+		t.Errorf("CityHints(Dhdc) = %v, want [toronto] only", hints)
+	}
+
+	dgsk := "Three pastas.\n\n📍 9 Church Street, Toronto\n\n#NotteRistorante #TorontoEats #ItalianRestaurantToronto"
+	dgskHints := CityHints(dgsk)
+	for _, hint := range dgskHints {
+		if hint == "italianrestauranttoronto" {
+			t.Errorf("CityHints(DgSk) kept composite tag: %v", dgskHints)
+		}
+	}
+	foundToronto := false
+	for _, hint := range dgskHints {
+		if hint == "toronto" {
+			foundToronto = true
+		}
+	}
+	if !foundToronto {
+		t.Errorf("CityHints(DgSk) = %v, want toronto", dgskHints)
+	}
+}
+
 func TestFindBrandHashtagHandles(t *testing.T) {
 	caption := "We are at the famous Lambos Deli located in dundas west Toronto trying out the itslian trio. " +
 		"There was a lot of hype about this toronto food spot so I came out to crush a sandwhich and see if it was worth it. " +

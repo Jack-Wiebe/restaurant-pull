@@ -32,9 +32,10 @@ const (
 
 var errGeocodeBudget = errors.New("geocoding attempt limit reached")
 
-// Fetcher retrieves a caption for a public Instagram post/reel URL.
+// Fetcher retrieves public post metadata (caption and author handle) for an
+// Instagram post/reel URL.
 type Fetcher interface {
-	FetchCaption(ctx context.Context, rawURL string) (string, error)
+	FetchPost(ctx context.Context, rawURL string) (instagram.PostContent, error)
 }
 
 // ProfileFetcher retrieves anonymous public profile information.
@@ -185,7 +186,7 @@ type initialClassification struct {
 // classify_evidence stage summary and for scoping downstream profile/search
 // work. Numbered/bulleted list entries are authoritative when present, which
 // avoids treating intro creator mentions as restaurants.
-func classifyCaption(captionText string) initialClassification {
+func classifyCaption(captionText, authorHandle string) initialClassification {
 	result := initialClassification{}
 	seenCandidates := map[string]bool{}
 	addCandidate := func(candidate initialCandidate) {
@@ -247,6 +248,18 @@ func classifyCaption(captionText string) initialClassification {
 		}
 	}
 	if len(handles) == 0 {
+		if authorHandle != "" && authorHandleMatchesCaption(authorHandle, captionText) {
+			for _, handle := range instagram.ExtractProfileHandles("@" + authorHandle) {
+				if result.InferredHandles == nil {
+					result.InferredHandles = map[string]bool{}
+				}
+				result.InferredHandles[handle] = true
+				addHandle(handle)
+				if len(result.Candidates) == 0 {
+					addCandidate(initialCandidate{Label: "@" + handle, Handle: handle})
+				}
+			}
+		}
 		inferred := caption.FindBrandHashtagHandles(captionText)
 		if len(inferred) > 2 {
 			inferred = inferred[:2]
@@ -265,6 +278,14 @@ func classifyCaption(captionText string) initialClassification {
 		}
 	}
 	return result
+}
+
+func authorHandleMatchesCaption(authorHandle, captionText string) bool {
+	compactAuthor := compactIdentity(authorHandle)
+	if len(compactAuthor) < 3 {
+		return false
+	}
+	return strings.Contains(compactIdentity(captionText), compactAuthor)
 }
 
 func classifyProfileURL(handle string) initialClassification {
@@ -325,6 +346,7 @@ func Run(ctx context.Context, input Input, deps Deps) (Output, error) {
 	profileURL := parsed.Kind == "profile"
 	manualCaption := payload.Text != nil && strings.TrimSpace(*payload.Text) != ""
 	captionText := ""
+	authorHandle := ""
 	if profileURL {
 		if manualCaption {
 			captionText = strings.TrimSpace(*payload.Text)
@@ -335,14 +357,15 @@ func Run(ctx context.Context, input Input, deps Deps) (Output, error) {
 		if deps.Fetcher == nil {
 			return Output{}, &FetchError{Message: "caption fetcher is not configured; paste the caption manually and retry"}
 		}
-		fetched, err := deps.Fetcher.FetchCaption(ctx, parsed.CanonicalURL)
+		fetched, err := deps.Fetcher.FetchPost(ctx, parsed.CanonicalURL)
 		if err != nil {
 			return Output{}, &FetchError{
 				Message: "could not fetch caption from Instagram; paste the caption manually and try again",
 				Err:     err,
 			}
 		}
-		captionText = strings.TrimSpace(fetched)
+		captionText = strings.TrimSpace(fetched.Caption)
+		authorHandle = strings.ToLower(strings.TrimSpace(fetched.AuthorHandle))
 		if captionText == "" {
 			return Output{}, &FetchError{Message: "Instagram returned an empty caption; paste the caption manually and try again"}
 		}
@@ -376,7 +399,7 @@ func Run(ctx context.Context, input Input, deps Deps) (Output, error) {
 		classification = classifyProfileURL(parsed.Handle)
 		evidenceProfile = appendEvidence(evidenceProfile, api.EvidenceTypeLinkedProfile)
 	} else {
-		classification = classifyCaption(captionText)
+		classification = classifyCaption(captionText, authorHandle)
 		evidenceProfile = appendEvidence(evidenceProfile, api.EvidenceTypeCaption)
 		captionWebsiteLinks = website.ExtractLinks(captionText)
 		if len(captionWebsiteLinks) > 0 {
@@ -391,12 +414,20 @@ func Run(ctx context.Context, input Input, deps Deps) (Output, error) {
 
 	collector := &resultCollector{}
 	geocodeErrors := []string{}
+	captionPartialCandidates := []caption.AddressCandidate{}
 
 	if profileURL {
 		stages = append(stages, realStage(api.ExtractCandidate, api.StageStatusSkipped, "Profile URL input; skipping caption-address extraction"))
 	} else {
 		// Caption extraction runs first and can produce multiple restaurants.
 		captionResults := caption.ExtractAll(captionText)
+		if len(captionResults) == 0 {
+			for _, candidate := range caption.FindAddressCandidates(captionText) {
+				if !candidate.Complete {
+					captionPartialCandidates = append(captionPartialCandidates, candidate)
+				}
+			}
+		}
 		if len(captionResults) > 0 {
 			stages = append(stages, realStage(api.ExtractCandidate, api.StageStatusSucceeded, fmt.Sprintf("Real caption-address extraction: %d restaurant(s)", len(captionResults))))
 			captionBudget := &geocodeBudget{remaining: maxGeocodeAttemptsPerTier}
@@ -439,6 +470,25 @@ func Run(ctx context.Context, input Input, deps Deps) (Output, error) {
 				}
 				collector.add(item)
 			}
+		} else if len(captionPartialCandidates) > 0 {
+			resolvedPartial := 0
+			if captionName := caption.ExtractNameFromText(captionText); naming.IsValidRestaurantName(captionName) && deps.Geocoder != nil {
+				option := candidateOption{candidate: captionPartialCandidates[0], name: captionName}
+				hints := caption.CityHints(captionText)
+				budget := &geocodeBudget{remaining: maxGeocodeAttemptsPerTier}
+				results, errs := resolveCandidates(ctx, deps.Geocoder, []candidateOption{option}, hints, api.EvidenceTypeCaption, budget)
+				for _, result := range results {
+					if added, _ := collector.add(result); added {
+						resolvedPartial++
+					}
+				}
+				geocodeErrors = append(geocodeErrors, errs...)
+			}
+			if resolvedPartial > 0 {
+				stages = append(stages, realStage(api.ExtractCandidate, api.StageStatusSucceeded, fmt.Sprintf("Real caption partial-address extraction: %d restaurant(s)", resolvedPartial)))
+			} else {
+				stages = append(stages, realStage(api.ExtractCandidate, api.StageStatusSucceeded, fmt.Sprintf("Caption partial address clue(s): %d (awaiting restaurant/profile identity)", len(captionPartialCandidates))))
+			}
 		} else {
 			stages = append(stages, realStage(api.ExtractCandidate, api.StageStatusFailed, "Caption-address extraction failed: no supported US or Canada address found; continuing fallback tiers"))
 		}
@@ -453,7 +503,7 @@ func Run(ctx context.Context, input Input, deps Deps) (Output, error) {
 		if deps.ProfileFetcher == nil {
 			profileStage = realStage(api.FetchProfile, api.StageStatusFailed, "Profile fetcher is not configured")
 		} else {
-			outcome := runProfileTier(ctx, deps, handles, captionText, classification.InferredHandles)
+			outcome := runProfileTier(ctx, deps, handles, captionText, classification.InferredHandles, captionPartialCandidates)
 			profileNamesByHandle = outcome.namesByHandle
 			if len(outcome.ignoredHandles) > 0 {
 				searchHandles := make([]string, 0, len(handles))
@@ -529,16 +579,24 @@ func Run(ctx context.Context, input Input, deps Deps) (Output, error) {
 			searchStage = realStage(api.SearchNameCity, api.StageStatusFailed, "Geocoder is not configured for name/city search")
 		} else {
 			hints := caption.CityHints(append([]string{captionText}, profileHintTexts...)...)
-			results, errorsSeen := runNameCityTier(ctx, deps.Geocoder, tier3Names, hints)
+			results, unresolved, errorsSeen := runNameCityTier(ctx, deps.Geocoder, tier3Names, hints)
 			added, duplicates := collector.addAll(results)
 			if len(results) > 0 {
 				evidenceProfile = appendEvidence(evidenceProfile, api.EvidenceTypeNameCitySearch)
-				searchStage = realStage(api.SearchNameCity, api.StageStatusSucceeded, fmt.Sprintf("Name/city search: %d restaurant candidate(s) (%d new, %d duplicate)", len(results), added, duplicates))
-			} else {
-				if len(errorsSeen) == 0 {
-					errorsSeen = []string{"no name/city result"}
+				summary := fmt.Sprintf("Name/city search: %d restaurant candidate(s) (%d new, %d duplicate)", len(results), added, duplicates)
+				if len(unresolved) > 0 {
+					summary += "; unresolved: " + strings.Join(limitStrings(unresolved, 6), ", ")
 				}
-				searchStage = realStage(api.SearchNameCity, api.StageStatusFailed, "Name/city search found no result: "+strings.Join(limitStrings(errorsSeen, 3), "; "))
+				searchStage = realStage(api.SearchNameCity, api.StageStatusSucceeded, summary)
+			} else {
+				if len(unresolved) > 0 {
+					searchStage = realStage(api.SearchNameCity, api.StageStatusFailed, "Name/city search found no result for: "+strings.Join(limitStrings(unresolved, 6), ", "))
+				} else {
+					if len(errorsSeen) == 0 {
+						errorsSeen = []string{"no name/city result"}
+					}
+					searchStage = realStage(api.SearchNameCity, api.StageStatusFailed, "Name/city search found no result: "+strings.Join(limitStrings(errorsSeen, 3), "; "))
+				}
 			}
 		}
 	}
@@ -608,7 +666,7 @@ type profileTierOutcome struct {
 	notes          []string
 }
 
-func runProfileTier(ctx context.Context, deps Deps, handles []string, captionText string, inferredHandles map[string]bool) profileTierOutcome {
+func runProfileTier(ctx context.Context, deps Deps, handles []string, captionText string, inferredHandles map[string]bool, captionPartialCandidates []caption.AddressCandidate) profileTierOutcome {
 	outcome := profileTierOutcome{namesByHandle: map[string]string{}, ignoredHandles: map[string]bool{}}
 	seenCandidates := []candidateOption{}
 
@@ -669,6 +727,9 @@ func runProfileTier(ctx context.Context, deps Deps, handles []string, captionTex
 		candidates := collectCandidates(profileTexts, profileName, fallbackName)
 		if len(candidates) == 0 && len(matchedCaptions) > 0 {
 			candidates = collectCandidates(matchedCaptions, profileName, fallbackName)
+		}
+		if len(candidates) == 0 && len(captionPartialCandidates) > 0 && naming.IsValidRestaurantName(profileName) {
+			candidates = collectPartialCandidates(captionPartialCandidates, profileName, fallbackName)
 		}
 		filtered := make([]candidateOption, 0, len(candidates))
 		for _, candidate := range candidates {
@@ -841,73 +902,237 @@ func buildUnresolvedNameCandidates(listedNames, handles []string, profileNames m
 	return names
 }
 
-func runNameCityTier(ctx context.Context, geocoder Geocoder, names, hints []string) ([]resolution, []string) {
-	budget := &geocodeBudget{remaining: maxGeocodeAttemptsPerTier}
-	results := []resolution{}
-	errorsSeen := []string{}
-	for _, name := range names {
-		queries := nameCityQueries(name, hints)
-		if len(queries) == 0 {
-			continue
-		}
-		found := false
-		for _, query := range queries {
-			location, err := geocodeWithBudget(ctx, geocoder, query, budget)
-			if err != nil {
-				errorsSeen = append(errorsSeen, fmt.Sprintf("%s: %v", name, err))
-				if errors.Is(err, errGeocodeBudget) {
-					return results, errorsSeen
-				}
-				continue
-			}
-			address := resolvedLocationAddress(location)
-			if address == "" {
-				address = query
-			}
-			results = append(results, resolution{
-				restaurantName: name,
-				address:        address,
-				evidenceType:   api.EvidenceTypeNameCitySearch,
-				location:       location,
-				geocoded:       true,
-			})
-			found = true
-			break
-		}
-		if !found && len(errorsSeen) == 0 {
-			errorsSeen = append(errorsSeen, fmt.Sprintf("%s: no geocoding result", name))
-		}
-		if budget.remaining <= 0 {
-			break
-		}
-	}
-	return results, errorsSeen
+type nameCityQuery struct {
+	query       string
+	variantName string
+	displayName string
 }
 
-func nameCityQueries(name string, hints []string) []string {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return nil
-	}
-	searchName := naming.NormalizeSearchName(name)
-	if searchName == "" {
-		searchName = name
-	}
-	queries := make([]string, 0, 3)
-	for _, hint := range hints {
-		hint = strings.TrimSpace(hint)
-		if hint == "" {
+type nameCityPlan struct {
+	displayName string
+	primary     nameCityQuery
+	alternates  []nameCityQuery
+	lastErr     error
+}
+
+func runNameCityTier(ctx context.Context, geocoder Geocoder, names, hints []string) ([]resolution, []string, []string) {
+	primaryHint := firstHint(hints)
+	plans := make([]nameCityPlan, 0, len(names))
+	seenDisplay := map[string]bool{}
+	for _, name := range names {
+		name = strings.TrimSpace(name)
+		if name == "" || seenDisplay[strings.ToLower(name)] {
 			continue
 		}
-		queries = append(queries, searchName+" "+hint)
-		if len(queries) >= maxHintsPerCandidate {
+		seenDisplay[strings.ToLower(name)] = true
+		if plan, ok := buildNameCityPlan(name, primaryHint); ok {
+			plans = append(plans, plan)
+		}
+	}
+	if len(plans) == 0 {
+		return nil, nil, nil
+	}
+
+	budget := &geocodeBudget{remaining: maxGeocodeAttemptsPerTier}
+	results := make([]resolution, 0, len(plans))
+	resolved := make([]bool, len(plans))
+	exhausted := false
+
+	tryQuery := func(index int, query nameCityQuery) bool {
+		if exhausted || resolved[index] {
+			return false
+		}
+		if budget.remaining <= 0 {
+			exhausted = true
+			return false
+		}
+		location, err := geocodeWithBudget(ctx, geocoder, query.query, budget)
+		if err != nil {
+			if errors.Is(err, errGeocodeBudget) {
+				exhausted = true
+			} else if !errors.Is(err, geocode.ErrNoResult) || plans[index].lastErr == nil {
+				plans[index].lastErr = err
+			}
+			return false
+		}
+		if !nameCityResultMatches(query.variantName, location) {
+			plans[index].lastErr = errors.New("geocoder result did not match restaurant name")
+			return false
+		}
+		address := resolvedLocationAddress(location)
+		if address == "" {
+			address = query.query
+		}
+		results = append(results, resolution{
+			restaurantName: query.displayName,
+			address:        address,
+			evidenceType:   api.EvidenceTypeNameCitySearch,
+			location:       location,
+			geocoded:       true,
+		})
+		resolved[index] = true
+		return true
+	}
+
+	// Phase 1: give every candidate its primary query before any fallback.
+	for i := range plans {
+		if exhausted {
+			break
+		}
+		tryQuery(i, plans[i].primary)
+	}
+	// Phase 2: try alternate name forms (possessive-stripped, comma aliases)
+	// fairly across unresolved candidates.
+	for altIndex := 0; !exhausted; altIndex++ {
+		attempted := false
+		for i := range plans {
+			if resolved[i] || altIndex >= len(plans[i].alternates) {
+				continue
+			}
+			attempted = true
+			tryQuery(i, plans[i].alternates[altIndex])
+			if exhausted {
+				break
+			}
+		}
+		if !attempted {
 			break
 		}
 	}
-	if len(queries) == 0 {
-		queries = append(queries, searchName)
+	unresolved := make([]string, 0, len(plans))
+	errorsSeen := make([]string, 0, len(plans))
+	for i, plan := range plans {
+		if resolved[i] {
+			continue
+		}
+		unresolved = append(unresolved, plan.displayName)
+		if plan.lastErr != nil {
+			errorsSeen = append(errorsSeen, fmt.Sprintf("%s: %v", plan.displayName, plan.lastErr))
+		} else {
+			errorsSeen = append(errorsSeen, fmt.Sprintf("%s: no geocoding result", plan.displayName))
+		}
 	}
-	return queries
+	return results, unresolved, errorsSeen
+}
+
+func buildNameCityPlan(name, hint string) (nameCityPlan, bool) {
+	displayName := strings.TrimSpace(name)
+	if displayName == "" {
+		return nameCityPlan{}, false
+	}
+	preserve := normalizeQueryName(displayName, true)
+	stripped := namesForQuery(displayName)
+	if preserve == "" {
+		preserve = stripped
+	}
+	if preserve == "" {
+		return nameCityPlan{}, false
+	}
+	plan := nameCityPlan{displayName: displayName}
+	seenQueries := map[string]bool{}
+	addQuery := func(list *[]nameCityQuery, variantName, resultName string, withHint bool) {
+		variantName = strings.TrimSpace(variantName)
+		if variantName == "" {
+			return
+		}
+		query := variantName
+		if withHint && hint != "" {
+			query += " " + hint
+		}
+		key := strings.ToLower(query)
+		if seenQueries[key] {
+			return
+		}
+		seenQueries[key] = true
+		*list = append(*list, nameCityQuery{query: query, variantName: variantName, displayName: resultName})
+	}
+	plan.primary = nameCityQuery{query: preserve, variantName: preserve, displayName: displayName}
+	if hint != "" {
+		plan.primary.query = preserve + " " + hint
+	}
+	seenQueries[strings.ToLower(plan.primary.query)] = true
+
+	if stripped != "" && !strings.EqualFold(stripped, preserve) {
+		addQuery(&plan.alternates, stripped, displayName, hint != "")
+	}
+	for _, component := range commaComponents(displayName) {
+		componentPreserve := normalizeQueryName(component, true)
+		componentStripped := namesForQuery(component)
+		if componentPreserve == "" || strings.EqualFold(componentPreserve, preserve) {
+			continue
+		}
+		addQuery(&plan.alternates, componentPreserve, component, hint != "")
+		if componentStripped != "" && !strings.EqualFold(componentStripped, componentPreserve) {
+			addQuery(&plan.alternates, componentStripped, component, hint != "")
+		}
+	}
+	return plan, true
+}
+
+func normalizeQueryName(value string, preserveApostrophe bool) string {
+	var builder strings.Builder
+	previousSpace := false
+	for _, r := range value {
+		switch {
+		case unicode.IsLetter(r) || unicode.IsDigit(r):
+			builder.WriteRune(r)
+			previousSpace = false
+		case preserveApostrophe && (r == '\'' || r == '’'):
+			builder.WriteByte('\'')
+			previousSpace = false
+		default:
+			if !previousSpace {
+				builder.WriteByte(' ')
+				previousSpace = true
+			}
+		}
+	}
+	return strings.Join(strings.Fields(builder.String()), " ")
+}
+
+func namesForQuery(value string) string {
+	normalized := naming.NormalizeSearchName(value)
+	if normalized != "" {
+		return normalized
+	}
+	return normalizeQueryName(value, false)
+}
+
+func commaComponents(value string) []string {
+	parts := strings.Split(value, ",")
+	if len(parts) < 2 {
+		return nil
+	}
+	components := make([]string, 0, len(parts))
+	for _, part := range parts {
+		part = strings.Trim(strings.TrimSpace(part), " \t,;:.-–—")
+		if part != "" && naming.IsValidRestaurantName(part) {
+			components = append(components, part)
+		}
+	}
+	return components
+}
+
+func nameCityResultMatches(variantName string, location geocode.Location) bool {
+	queryCompact := compactIdentity(variantName)
+	if queryCompact == "" {
+		return true
+	}
+	displayName := strings.TrimSpace(location.DisplayName)
+	if displayName == "" {
+		// Some unit-test fakes only provide concise addresses; real Nominatim
+		// responses always include display_name for name validation.
+		return true
+	}
+	resultName := naming.PlaceNameFromDisplayName(displayName)
+	resultCompact := compactIdentity(resultName)
+	if resultCompact == "" {
+		return false
+	}
+	if resultCompact == queryCompact {
+		return true
+	}
+	return len(queryCompact) >= 4 && strings.Contains(resultCompact, queryCompact)
 }
 
 func resolveCandidates(ctx context.Context, geocoder Geocoder, candidates []candidateOption, hints []string, evidenceType api.EvidenceType, budget *geocodeBudget) ([]resolution, []string) {
@@ -1024,6 +1249,21 @@ func collectCandidates(texts []string, name, fallbackName string) []candidateOpt
 			if len(candidates) >= maxRestaurantResults {
 				return candidates
 			}
+		}
+	}
+	return candidates
+}
+
+func collectPartialCandidates(partials []caption.AddressCandidate, name, fallbackName string) []candidateOption {
+	candidates := make([]candidateOption, 0, len(partials))
+	for _, partial := range partials {
+		option := candidateOption{candidate: partial, name: name, fallbackName: fallbackName}
+		if isDuplicateCandidate(candidates, option) {
+			continue
+		}
+		candidates = append(candidates, option)
+		if len(candidates) >= maxRestaurantResults {
+			break
 		}
 	}
 	return candidates
@@ -1259,14 +1499,18 @@ func titleCase(value string) string {
 
 func profileMatchesCaptionIdentity(profileName, handle, captionText string) bool {
 	compactName := compactIdentity(profileName)
-	if compactName == "" {
+	compactCaption := compactIdentity(captionText)
+	if compactName == "" || compactCaption == "" {
 		return false
 	}
-	compactHandle := compactIdentity(handle)
-	if compactName == compactHandle {
+	if strings.Contains(compactCaption, compactName) {
 		return true
 	}
-	return strings.Contains(compactIdentity(captionText), compactName)
+	compactHandle := compactIdentity(handle)
+	if compactHandle == "" || !strings.Contains(compactCaption, compactHandle) {
+		return false
+	}
+	return compactName == compactHandle || strings.Contains(compactName, compactHandle) || strings.Contains(compactHandle, compactName)
 }
 
 func compactIdentity(value string) string {

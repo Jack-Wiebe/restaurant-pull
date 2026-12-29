@@ -4,6 +4,13 @@ All known unfinished work belongs here: phases, tasks, slices, ideas, and follow
 
 ## Standalone tasks and ideas
 
+- [ ] **Multi-location branch extraction, caption-to-profile discovery, and direct profile URLs** (feature; parked 2026-12-29 for follow-up bug task; committed as `c0064bf`)
+  - **Status:** In review — implementation/automated checks/live API smoke complete; user committed `c0064bf` and reported follow-up bugs (`Dhdc32ntHwc`, `DgSkZO7svba`) now handled by active bug task; user confirmation pending.
+  - **Done:** Profile URL parsing/direct-profile flow, conservative brand-hashtag caption→profile inference + identity validation, profile bio/meta multi-address branch extraction, bounded same-site website location-page following + multi JSON-LD/HTML addresses, geocode address validation/bare fallback, web Real Share copy/tests, GLOSSARY/TESTING/tracker updates; pending multi-restaurant tracker cleanup completed.
+  - **Checks run earlier:** `make test` passed (contract lint/codegen drift, all Go packages, Vitest 7 files/34 tests, `tsc --noEmit`, `next build`); `go vet ./...` passed; live API smoke passed for `CvAonmztJ8-` (2 `Lambo’s Deli` pins), `/lambosdeli/` direct profile (2 pins), Df3 (5 pins), `DhOpK6Yskz7`, `DgaqWb_B-O8`.
+  - **Next action:** Confirm completion after active bug task and manual smoke; then move to `planning/completed.md`.
+  - **Open decisions:** none.
+
 - [ ] **Delivery spike — no-Mac, $0 iOS share extension** (feature/spike; parked 2026-12-27; local share-flow test bench completed, this is the next active candidate)
   - **Status:** Parked — Spike 1a scaffold written (2026-12-02); repo pushed and latest CI run passed; Supabase/Sideloadly setup and device smoke not yet done. Delivery route decision changed to Linux + iloader if/when resumed.
   - **Goal:** Prove build → sign → install → custom share sheet → token POST → persistence, from Linux with a free Apple ID, before investing in the resolver.
