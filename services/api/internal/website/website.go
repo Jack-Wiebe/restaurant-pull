@@ -285,6 +285,77 @@ func ParseHTML(data []byte, baseURL string) Page {
 	return page
 }
 
+var locationPathKeywords = map[string]bool{
+	"location": true, "locations": true, "contact": true, "contact-us": true,
+	"find-us": true, "findus": true, "branches": true, "branch": true,
+	"stores": true, "store-locator": true, "our-locations": true,
+	"visit": true, "visit-us": true,
+}
+
+// LocationPageLinks returns same-site links from a parsed page whose path
+// looks like a locations/contact/branch page. It preserves page link order and
+// excludes the page itself.
+func LocationPageLinks(page Page) []string {
+	base, err := url.Parse(strings.TrimSpace(page.URL))
+	if err != nil || base.Hostname() == "" {
+		return nil
+	}
+	baseHost := normalizeWebsiteHost(base.Hostname())
+	basePath := strings.TrimRight(base.Path, "/")
+	links := make([]string, 0, 3)
+	seen := make(map[string]bool)
+	for _, raw := range page.Links {
+		parsed, err := url.Parse(strings.TrimSpace(raw))
+		if err != nil {
+			continue
+		}
+		if parsed.Scheme == "" || parsed.Host == "" {
+			parsed = base.ResolveReference(parsed)
+		}
+		if parsed.Scheme != "http" && parsed.Scheme != "https" {
+			continue
+		}
+		if normalizeWebsiteHost(parsed.Hostname()) != baseHost {
+			continue
+		}
+		if !looksLikeLocationPath(parsed.Path) {
+			continue
+		}
+		parsed.Fragment = ""
+		candidate := parsed.String()
+		if candidate == strings.TrimRight(page.URL, "/") || strings.TrimRight(parsed.Path, "/") == basePath {
+			continue
+		}
+		if seen[candidate] {
+			continue
+		}
+		seen[candidate] = true
+		links = append(links, candidate)
+	}
+	return links
+}
+
+func normalizeWebsiteHost(host string) string {
+	lower := strings.ToLower(strings.TrimSpace(host))
+	return strings.TrimPrefix(lower, "www.")
+}
+
+func looksLikeLocationPath(path string) bool {
+	for _, segment := range strings.Split(strings.ToLower(path), "/") {
+		segment = strings.TrimSpace(segment)
+		if segment == "" {
+			continue
+		}
+		if idx := strings.LastIndex(segment, "."); idx > 0 {
+			segment = segment[:idx]
+		}
+		if locationPathKeywords[segment] {
+			return true
+		}
+	}
+	return false
+}
+
 func resolveLink(base *url.URL, href string) string {
 	parsed, err := url.Parse(strings.TrimSpace(href))
 	if err != nil {

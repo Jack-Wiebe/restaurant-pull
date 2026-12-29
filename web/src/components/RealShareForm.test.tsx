@@ -32,6 +32,23 @@ describe("RealShareForm", () => {
     });
   });
 
+  it("submits a direct profile URL without simulation", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    render(<RealShareForm onSubmit={onSubmit} submitting={false} />);
+
+    await user.type(
+      screen.getByLabelText("Instagram URL"),
+      "https://www.instagram.com/lambosdeli/",
+    );
+    await user.click(screen.getByRole("button", { name: "Send real share" }));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit).toHaveBeenCalledWith({
+      payload: { url: "https://www.instagram.com/lambosdeli/" },
+    });
+  });
+
   it("submits URL plus manual caption when provided", async () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn();
@@ -63,7 +80,7 @@ describe("RealShareForm", () => {
 
     await user.click(screen.getByRole("button", { name: "Send real share" }));
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "Paste an Instagram post or reel URL.",
+      "Paste an Instagram post, reel, or profile URL.",
     );
     expect(onSubmit).not.toHaveBeenCalled();
   });

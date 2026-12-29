@@ -58,13 +58,63 @@ func TestParseURLAcceptsPostAndReelLinks(t *testing.T) {
 	}
 }
 
+func TestParseURLAcceptsProfileLinks(t *testing.T) {
+	tests := []struct {
+		name          string
+		raw           string
+		wantCanonical string
+		wantHandle    string
+	}{
+		{
+			name:          "profile with trailing slash",
+			raw:           "https://www.instagram.com/lambosdeli/",
+			wantCanonical: "https://www.instagram.com/lambosdeli/",
+			wantHandle:    "lambosdeli",
+		},
+		{
+			name:          "profile without trailing slash and query",
+			raw:           "https://instagram.com/LamboSDeli?hl=en",
+			wantCanonical: "https://www.instagram.com/lambosdeli/",
+			wantHandle:    "lambosdeli",
+		},
+		{
+			name:          "mobile profile with dot underscore",
+			raw:           "https://m.instagram.com/moo_shu.ice/",
+			wantCanonical: "https://www.instagram.com/moo_shu.ice/",
+			wantHandle:    "moo_shu.ice",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			parsed, err := ParseURL(tt.raw)
+			if err != nil {
+				t.Fatalf("ParseURL(%q) error = %v", tt.raw, err)
+			}
+			if parsed.Kind != "profile" || parsed.Handle != tt.wantHandle {
+				t.Errorf("Kind/Handle = %q/%q, want profile/%q", parsed.Kind, parsed.Handle, tt.wantHandle)
+			}
+			if parsed.CanonicalURL != tt.wantCanonical {
+				t.Errorf("CanonicalURL = %q, want %q", parsed.CanonicalURL, tt.wantCanonical)
+			}
+			if parsed.EmbedPath != "" {
+				t.Errorf("EmbedPath = %q, want empty for profile URL", parsed.EmbedPath)
+			}
+		})
+	}
+}
+
 func TestParseURLRejectsUnsupportedLinks(t *testing.T) {
 	tests := []struct {
 		name string
 		raw  string
 	}{
 		{name: "empty", raw: "   "},
-		{name: "profile", raw: "https://www.instagram.com/jackwiebe/"},
+		{name: "reserved explore", raw: "https://www.instagram.com/explore/"},
+		{name: "reserved p", raw: "https://www.instagram.com/p/"},
+		{name: "reserved reel", raw: "https://www.instagram.com/reel/"},
+		{name: "profile subpath", raw: "https://www.instagram.com/jackwiebe/reels/"},
+		{name: "invalid profile chars", raw: "https://www.instagram.com/bad handle/"},
 		{name: "story", raw: "https://www.instagram.com/stories/jackwiebe/123/"},
 		{name: "other host", raw: "https://evil.example/p/ABC123/"},
 		{name: "suffix host", raw: "https://instagram.com.evil.example/p/ABC123/"},

@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-// ErrUnsupportedURL indicates the input is not a public Instagram post/reel URL.
+// ErrUnsupportedURL indicates the input is not a public Instagram post, reel, or profile URL.
 var ErrUnsupportedURL = errors.New("unsupported Instagram URL")
 
 // FetchError describes a failed caption fetch from the Instagram embed page.
@@ -33,17 +33,19 @@ func (e *FetchError) Error() string {
 
 func (e *FetchError) Unwrap() error { return e.Err }
 
-// ParsedURL is a normalized public Instagram post/reel URL.
+// ParsedURL is a normalized public Instagram post, reel, or profile URL.
 type ParsedURL struct {
 	CanonicalURL string
 	EmbedPath    string
 	Kind         string
 	Shortcode    string
+	Handle       string
 }
 
 var shortcodePattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
-// ParseURL validates an Instagram post/reel URL and returns its canonical and embed forms.
+// ParseURL validates an Instagram post, reel, or profile URL and returns its
+// canonical form plus embed path (post/reel) or handle (profile).
 func ParseURL(raw string) (ParsedURL, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -51,7 +53,7 @@ func ParseURL(raw string) (ParsedURL, error) {
 	}
 	parsed, err := url.Parse(trimmed)
 	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
-		return ParsedURL{}, fmt.Errorf("%w: enter a full Instagram post or reel URL", ErrUnsupportedURL)
+		return ParsedURL{}, fmt.Errorf("%w: enter a full Instagram post, reel, or profile URL", ErrUnsupportedURL)
 	}
 	if parsed.Scheme != "http" && parsed.Scheme != "https" {
 		return ParsedURL{}, fmt.Errorf("%w: URL must use http or https", ErrUnsupportedURL)
@@ -61,7 +63,7 @@ func ParseURL(raw string) (ParsedURL, error) {
 	switch host {
 	case "instagram.com", "www.instagram.com", "m.instagram.com":
 	default:
-		return ParsedURL{}, fmt.Errorf("%w: only instagram.com post/reel URLs are supported", ErrUnsupportedURL)
+		return ParsedURL{}, fmt.Errorf("%w: only instagram.com post, reel, or profile URLs are supported", ErrUnsupportedURL)
 	}
 
 	parts := make([]string, 0, 3)
@@ -70,8 +72,19 @@ func ParseURL(raw string) (ParsedURL, error) {
 			parts = append(parts, segment)
 		}
 	}
+	if len(parts) == 1 {
+		handle, err := normalizeHandle(parts[0])
+		if err != nil {
+			return ParsedURL{}, fmt.Errorf("%w: expected an Instagram profile handle", ErrUnsupportedURL)
+		}
+		return ParsedURL{
+			CanonicalURL: fmt.Sprintf("https://www.instagram.com/%s/", handle),
+			Kind:         "profile",
+			Handle:       handle,
+		}, nil
+	}
 	if len(parts) != 2 {
-		return ParsedURL{}, fmt.Errorf("%w: expected an Instagram post or reel URL", ErrUnsupportedURL)
+		return ParsedURL{}, fmt.Errorf("%w: expected an Instagram post, reel, or profile URL", ErrUnsupportedURL)
 	}
 
 	kind := strings.ToLower(parts[0])
@@ -81,7 +94,7 @@ func ParseURL(raw string) (ParsedURL, error) {
 	case "reel", "reels":
 		kind = "reel"
 	default:
-		return ParsedURL{}, fmt.Errorf("%w: only post (/p/) and reel (/reel/) URLs are supported", ErrUnsupportedURL)
+		return ParsedURL{}, fmt.Errorf("%w: only post (/p/), reel (/reel/), and profile URLs are supported", ErrUnsupportedURL)
 	}
 
 	shortcode := parts[1]
@@ -123,6 +136,9 @@ func (f *EmbedFetcher) FetchCaption(ctx context.Context, rawURL string) (string,
 	parsed, err := ParseURL(rawURL)
 	if err != nil {
 		return "", err
+	}
+	if parsed.Kind == "profile" {
+		return "", &FetchError{Reason: "profile URLs do not have a caption"}
 	}
 
 	baseURL := strings.TrimRight(f.BaseURL, "/")

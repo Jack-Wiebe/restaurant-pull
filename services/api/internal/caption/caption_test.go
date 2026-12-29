@@ -271,6 +271,28 @@ func TestFindListedCandidates(t *testing.T) {
 	}
 }
 
+func TestFindBrandHashtagHandles(t *testing.T) {
+	caption := "We are at the famous Lambos Deli located in dundas west Toronto trying out the itslian trio. " +
+		"There was a lot of hype about this toronto food spot so I came out to crush a sandwhich and see if it was worth it. " +
+		"#torontofood #lambosdeli #torontoeats #torontofoodie"
+	got := FindBrandHashtagHandles(caption)
+	if len(got) != 1 || got[0] != "lambosdeli" {
+		t.Errorf("FindBrandHashtagHandles() = %v, want [lambosdeli]", got)
+	}
+
+	possessive := FindBrandHashtagHandles("Try Joe's Pizza tonight #joespizza #torontoeats")
+	if len(possessive) != 1 || possessive[0] != "joespizza" {
+		t.Errorf("FindBrandHashtagHandles(possessive) = %v, want [joespizza]", possessive)
+	}
+	if got := FindBrandHashtagHandles("Tagged #lambosdeli without prose"); len(got) != 0 {
+		t.Errorf("hash-only caption handles = %v, want none", got)
+	}
+	df3 := "1) Di Rienzo’s Grocery\n2) @shawarma.almouna\n#MyOttawa #ottawa #ottawaeats #foodies #eating"
+	if got := FindBrandHashtagHandles(df3); len(got) != 0 {
+		t.Errorf("Df3 handles = %v, want none", got)
+	}
+}
+
 func TestFindIntersectionCandidatesFromBio(t *testing.T) {
 	bio := "Family owned since 1987\n📍 Kent & Slater - Mon-Fri from 11-2pm\n📍 Queen & Metcalfe - Mon-Fri from 11-2pm"
 	got := FindIntersectionCandidates(bio)

@@ -339,6 +339,85 @@ func validIntersectionStreet(value string) bool {
 	return true
 }
 
+var brandHashtagPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._]{1,29}$`)
+
+// FindBrandHashtagHandles returns hashtags whose letters/digits match a
+// contiguous phrase in the caption prose (for example "Lambos Deli" +
+// "#lambosdeli" → "lambosdeli"). City/generic food hashtags are excluded.
+func FindBrandHashtagHandles(text string) []string {
+	normalized := normalizeCaption(text)
+	if normalized == "" {
+		return nil
+	}
+	prose := hashtagPattern.ReplaceAllString(normalized, " ")
+	words := alnumWords(prose)
+	if len(words) == 0 {
+		return nil
+	}
+	matchesPhrase := func(token string) bool {
+		for start := 0; start < len(words); start++ {
+			var joined strings.Builder
+			for end := start; end < len(words) && end < start+4; end++ {
+				joined.WriteString(words[end])
+				if joined.String() == token {
+					return true
+				}
+				if joined.Len() >= len(token) {
+					break
+				}
+			}
+		}
+		return false
+	}
+
+	candidates := make([]string, 0, 2)
+	seen := map[string]bool{}
+	for _, match := range hashtagPattern.FindAllStringSubmatch(normalized, -1) {
+		token := strings.ToLower(match[1])
+		if !brandHashtagPattern.MatchString(token) || seen[token] || isCityOrGenericHashtag(token) {
+			continue
+		}
+		if !matchesPhrase(token) {
+			continue
+		}
+		seen[token] = true
+		candidates = append(candidates, token)
+	}
+	return candidates
+}
+
+func alnumWords(value string) []string {
+	var builder strings.Builder
+	for _, r := range strings.ToLower(value) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			builder.WriteRune(r)
+		} else {
+			builder.WriteByte(' ')
+		}
+	}
+	return strings.Fields(builder.String())
+}
+
+func isCityOrGenericHashtag(token string) bool {
+	if cityWordStoplist[token] {
+		return true
+	}
+	for _, suffix := range cityHashtagSuffixes {
+		if token == suffix {
+			return true
+		}
+		if strings.HasSuffix(token, suffix) && len(token) > len(suffix) {
+			return true
+		}
+	}
+	for _, prefix := range cityHashtagPrefixes {
+		if strings.HasPrefix(token, prefix) && len(token) > len(prefix)+2 {
+			return true
+		}
+	}
+	return false
+}
+
 // ExtractNameFromText finds a restaurant name immediately before an address
 // candidate in arbitrary text (profile bio, website text, etc.).
 func ExtractNameFromText(text string) string {
@@ -371,6 +450,8 @@ var cityWordStoplist = map[string]bool{
 	"restaurants": true, "featured": true, "recommend": true, "spot": true,
 	"foodies": true, "foodie": true, "eating": true, "eats": true,
 	"yum": true, "yummy": true, "posts": true, "instagram": true,
+	"followers": true, "following": true, "likes": true, "comments": true,
+	"see": true, "more": true,
 }
 
 // CityHints derives likely city/locality tokens from caption, profile, or page

@@ -44,6 +44,14 @@ Record tasks here only after the user confirms completion, grouped by phase when
 - **Verification:** `make test` passed (contract lint/codegen drift, all Go packages, Vitest 7 files/28 tests, `tsc --noEmit`, `next build`); `go vet ./...` passed; live API smoke on `DhOpK6Yskz7` returned `J's Steak Frites` with extraction and pin address `577 College Street, Toronto, Ontario M6G 1B2`; regression `DgaqWb_B-O8` returned `Quetzal` with `419 College St, Toronto, ON M5T 1T1`; user confirmed "looks good".
 - **Follow-ups:** Future Google Maps adapter should populate the same concise-address field from Google `address_components`/formatted address and coordinates/optional place ID from Google geometry; old local stored submissions retain old strings until re-submitted.
 
+### Task: Multi-restaurant extraction, aggregation, dedupe, and test bench UI
+
+- **Classification:** feature
+- **Completed:** 2026-12-29
+- **Outcome:** Added multi-restaurant support across the contract and pipeline: OpenAPI arrays (`extractions`/`pins`, `expectedExtractions`/`expectedPins`), 5 migrated fixtures plus `multi-caption-address`, caption `ExtractAll`, shared `internal/dedupe` street/name-city duplicate rules preserving distinct branches, legacy store JSON migration, realflow cross-tier aggregation/dedupe/bounds with multiple geocodes/pins, fixture pipeline/HTTP API arrays, and web multi extraction cards, multiple map pins, unique map IDs, and history counts. Updated glossary/TESTING/tracker.
+- **Verification:** `make test` passed (contract lint/codegen drift, all Go tests, Vitest 7 files/29 tests, `tsc --noEmit`, `next build`); live API smoke passed for the multi fixture, manual two-address caption, `DhOpK6Yskz7`, and `DgaqWb_B-O8`; follow-up Df3 smoke bugs fixed in the next completed task and user confirmed smoke passed (commit `5e7e342` plus follow-up `863ee23`).
+- **Follow-ups:** Df3 follow-up completed separately; multi-location profile/website branch extraction handled by the next feature task.
+
 ### Task: Fix Df3 multi-restaurant capture, restaurant-name validation, classifier count, and clear stored pins
 
 - **Classification:** bug

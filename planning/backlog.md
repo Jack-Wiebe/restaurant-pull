@@ -4,13 +4,6 @@ All known unfinished work belongs here: phases, tasks, slices, ideas, and follow
 
 ## Standalone tasks and ideas
 
-- [ ] **Multi-restaurant extraction, aggregation, dedupe, and test bench UI** (feature; parked 2026-12-29 for the Df3 bug task; committed as `5e7e342`)
-  - **Status:** In review — implementation and automated checks complete; user smoke on `https://www.instagram.com/p/Df3UfaED6Ny/` found follow-up bugs now handled by the active bug task; user confirmation pending.
-  - **Done:** OpenAPI arrays (`extractions`/`pins`, `expectedExtractions`/`expectedPins`) and codegen; 5 fixtures migrated + `multi-caption-address`; `ExtractAll` + `internal/dedupe`; legacy store JSON migration; realflow multi-tier aggregation/dedupe/bounds; fixture pipeline/HTTP API arrays; web multi extraction cards/pins/map flattening/history counts; GLOSSARY/TESTING updates.
-  - **Checks run earlier:** `make test` passed (contract lint/codegen drift, all Go tests, Vitest 7 files/29 tests, `tsc --noEmit`, `next build`); live API smoke passed for multi fixture, manual two-address caption, `DhOpK6Yskz7`, `DgaqWb_B-O8`; Df3 live smoke exposed bugs.
-  - **Next action:** Confirm completion after active bug task (`Df3` capture/validation/classifier/clear) and manual smoke; then move to `planning/completed.md`.
-  - **Open decisions:** none.
-
 - [ ] **Delivery spike — no-Mac, $0 iOS share extension** (feature/spike; parked 2026-12-27; local share-flow test bench completed, this is the next active candidate)
   - **Status:** Parked — Spike 1a scaffold written (2026-12-02); repo pushed and latest CI run passed; Supabase/Sideloadly setup and device smoke not yet done. Delivery route decision changed to Linux + iloader if/when resumed.
   - **Goal:** Prove build → sign → install → custom share sheet → token POST → persistence, from Linux with a free Apple ID, before investing in the resolver.

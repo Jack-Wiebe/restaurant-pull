@@ -216,6 +216,74 @@ func TestRunFetchFailureReturnsFetchError(t *testing.T) {
 	}
 }
 
+func TestRunProfileURLSkipsCaptionFetchAndResolvesProfileDirectly(t *testing.T) {
+	fetcher := &fakeFetcher{err: errors.New("caption fetcher should not be called for profile URL")}
+	profileFetcher := &fakeProfileFetcher{profile: instagram.Profile{
+		Handle:   "lambosdeli",
+		FullName: "Lambo’s Deli",
+		Bio:      "From our deli to your belly\n📍 176 Bellwoods Ave.\nToronto, ON",
+	}}
+	geocoder := &fakeGeocoder{handler: func(query string) (geocode.Location, error) {
+		if strings.Contains(strings.ToLower(query), "176 bellwoods") {
+			return geocode.Location{
+				Latitude:       43.6471,
+				Longitude:      -79.4146,
+				DisplayName:    "Lambo’s Deli & Grocery, 176, Bellwoods Avenue, Toronto, Ontario, M6J 2K6, Canada",
+				ConciseAddress: "176 Bellwoods Avenue, Toronto, Ontario M6J 2K6",
+			}, nil
+		}
+		return geocode.Location{}, geocode.ErrNoResult
+	}}
+
+	output, err := Run(context.Background(), Input{
+		Payload: api.SharePayload{Url: strPtr("https://www.instagram.com/LamboSDeli/?hl=en")},
+	}, Deps{Fetcher: fetcher, ProfileFetcher: profileFetcher, Geocoder: geocoder})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if fetcher.called {
+		t.Error("caption fetcher was called for a direct profile URL")
+	}
+	if !profileFetcher.called || len(profileFetcher.handles) != 1 || profileFetcher.handles[0] != "lambosdeli" {
+		t.Errorf("profile fetcher handles = %v, want [lambosdeli]", profileFetcher.handles)
+	}
+	if output.Status != api.SubmissionStatusResolved || len(output.Extractions) != 1 || len(output.Pins) != 1 {
+		t.Fatalf("status/extractions/pins = %q/%d/%d, want resolved/1/1: extractions=%+v stages=%+v", output.Status, len(output.Extractions), len(output.Pins), output.Extractions, output.Stages)
+	}
+	if output.Payload.Url == nil || *output.Payload.Url != "https://www.instagram.com/lambosdeli/" {
+		t.Errorf("payload URL = %v, want canonical profile URL", output.Payload.Url)
+	}
+	if output.Payload.Text != nil {
+		t.Errorf("payload text = %v, want nil without manual caption", output.Payload.Text)
+	}
+	if output.Extractions[0].RestaurantName != "Lambo’s Deli" ||
+		output.Extractions[0].Address != "176 Bellwoods Avenue, Toronto, Ontario M6J 2K6" ||
+		output.Extractions[0].EvidenceTypeUsed != api.EvidenceTypeLinkedProfile {
+		t.Errorf("extraction = %+v", output.Extractions[0])
+	}
+	if stageStatus(output.Stages, api.FetchCaption) != api.StageStatusSkipped {
+		t.Errorf("fetch_caption should be skipped for profile URL: %+v", output.Stages)
+	}
+	if stageStatus(output.Stages, api.ExtractCandidate) != api.StageStatusSkipped {
+		t.Errorf("extract_candidate should be skipped for profile URL: %+v", output.Stages)
+	}
+	if stageStatus(output.Stages, api.FetchProfile) != api.StageStatusSucceeded {
+		t.Errorf("fetch_profile should succeed: %+v", output.Stages)
+	}
+	var classifySummary string
+	for _, stage := range output.Stages {
+		if stage.Name == api.ClassifyEvidence {
+			classifySummary = stage.Summary
+		}
+	}
+	if !strings.Contains(classifySummary, "1 restaurant candidate(s): @lambosdeli") {
+		t.Errorf("classify_evidence summary = %q, want @lambosdeli profile candidate", classifySummary)
+	}
+	if !strings.Contains(classifySummary, "linked_profile") {
+		t.Errorf("classify_evidence summary = %q, want linked_profile evidence", classifySummary)
+	}
+}
+
 func TestRunValidationErrors(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -233,8 +301,8 @@ func TestRunValidationErrors(t *testing.T) {
 			wantCode: "unsupported_url",
 		},
 		{
-			name:     "profile URL",
-			payload:  api.SharePayload{Url: strPtr("https://www.instagram.com/someone/")},
+			name:     "reserved profile path",
+			payload:  api.SharePayload{Url: strPtr("https://www.instagram.com/explore/")},
 			wantCode: "unsupported_url",
 		},
 		{
@@ -922,6 +990,240 @@ func TestRunDf3MultiRestaurantRegression(t *testing.T) {
 	}
 	if strings.Contains(classifySummary, "insta.noodls") {
 		t.Errorf("classify_evidence summary should exclude intro creator mention: %q", classifySummary)
+	}
+}
+
+func TestRunInfersBrandHashtagProfileWhenCaptionHasNoHandle(t *testing.T) {
+	captionText := "We are at the famous Lambos Deli located in dundas west Toronto trying out the itslian trio. " +
+		"There was a lot of hype about this toronto food spot so I came out to crush a sandwhich and see if it was worth it. " +
+		"#torontofood #lambosdeli #torontoeats #torontofoodie"
+	profileFetcher := &fakeProfileFetcher{profiles: map[string]instagram.Profile{
+		"lambosdeli": {
+			Handle:   "lambosdeli",
+			FullName: "Lambo’s Deli",
+			MetaDescription: "30K Followers, 494 Following, 259 Posts - Lambo’s Deli (@lambosdeli) on Instagram: \"From our deli to your belly\n" +
+				"📍 Dundas West: 176 Bellwoods Ave.\n📍 Leslieville: 1372 Queen St. E.\"",
+		},
+		"torontofood": {Handle: "torontofood", FullName: "Toronto Food", Bio: "123 Fake St, Toronto, ON M5V 1A1"},
+	}}
+	geocoder := &fakeGeocoder{handler: func(query string) (geocode.Location, error) {
+		lower := strings.ToLower(query)
+		switch {
+		case strings.Contains(lower, "176 bellwoods"):
+			return geocode.Location{
+				Latitude:       43.6471,
+				Longitude:      -79.4146,
+				DisplayName:    "Lambo’s Deli & Grocery, 176, Bellwoods Avenue, Toronto, Ontario, M6J 2K6, Canada",
+				ConciseAddress: "176 Bellwoods Avenue, Toronto, Ontario M6J 2K6",
+			}, nil
+		case strings.Contains(lower, "1372 queen"):
+			return geocode.Location{
+				Latitude:       43.6636,
+				Longitude:      -79.3335,
+				DisplayName:    "Lambo's Deli, 1372, Queen Street East, Toronto, Ontario, M4L 1E2, Canada",
+				ConciseAddress: "1372 Queen Street East, Toronto, Ontario M4L 1E2",
+			}, nil
+		}
+		return geocode.Location{}, geocode.ErrNoResult
+	}}
+
+	output, err := Run(context.Background(), Input{
+		Payload: api.SharePayload{Url: strPtr("https://www.instagram.com/p/CvAonmztJ8-/"), Text: &captionText},
+	}, Deps{Fetcher: &fakeFetcher{}, ProfileFetcher: profileFetcher, Geocoder: geocoder})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if len(profileFetcher.handles) != 1 || profileFetcher.handles[0] != "lambosdeli" {
+		t.Errorf("profile handles = %v, want [lambosdeli] only", profileFetcher.handles)
+	}
+	if output.Status != api.SubmissionStatusResolved || len(output.Extractions) != 2 || len(output.Pins) != 2 {
+		t.Fatalf("status/extractions/pins = %q/%d/%d, want resolved/2/2: %+v stages=%+v", output.Status, len(output.Extractions), len(output.Pins), output.Extractions, output.Stages)
+	}
+	wantAddresses := map[string]bool{
+		"176 Bellwoods Avenue, Toronto, Ontario M6J 2K6":    false,
+		"1372 Queen Street East, Toronto, Ontario M4L 1E2": false,
+	}
+	for _, extraction := range output.Extractions {
+		if extraction.RestaurantName != "Lambo’s Deli" {
+			t.Errorf("restaurant name = %q, want shared Lambo’s Deli", extraction.RestaurantName)
+		}
+		if extraction.EvidenceTypeUsed != api.EvidenceTypeLinkedProfile {
+			t.Errorf("evidence = %q, want linked_profile", extraction.EvidenceTypeUsed)
+		}
+		seen, ok := wantAddresses[extraction.Address]
+		if !ok {
+			t.Errorf("unexpected branch address = %q", extraction.Address)
+			continue
+		}
+		if seen {
+			t.Errorf("duplicate branch address = %q", extraction.Address)
+		}
+		wantAddresses[extraction.Address] = true
+	}
+	for address, seen := range wantAddresses {
+		if !seen {
+			t.Errorf("missing branch address %q", address)
+		}
+	}
+	var classifySummary string
+	for _, stage := range output.Stages {
+		if stage.Name == api.ClassifyEvidence {
+			classifySummary = stage.Summary
+		}
+	}
+	if !strings.Contains(classifySummary, "1 restaurant candidate(s): @lambosdeli") {
+		t.Errorf("classify_evidence summary = %q, want inferred @lambosdeli candidate", classifySummary)
+	}
+}
+
+func TestRunDirectProfileURLResolvesMultipleLocations(t *testing.T) {
+	profileFetcher := &fakeProfileFetcher{profile: instagram.Profile{
+		Handle:   "lambosdeli",
+		FullName: "Lambo’s Deli",
+		MetaDescription: "30K Followers, 494 Following, 259 Posts - Lambo’s Deli (@lambosdeli) on Instagram: \"From our deli to your belly\n" +
+			"📍 Dundas West: 176 Bellwoods Ave.\n📍 Leslieville: 1372 Queen St. E.\"",
+	}}
+	geocoder := &fakeGeocoder{handler: func(query string) (geocode.Location, error) {
+		lower := strings.ToLower(query)
+		switch {
+		case strings.Contains(lower, "176 bellwoods"):
+			return geocode.Location{
+				Latitude:       43.6471,
+				Longitude:      -79.4146,
+				DisplayName:    "Lambo’s Deli & Grocery, 176, Bellwoods Avenue, Toronto, Ontario, M6J 2K6, Canada",
+				ConciseAddress: "176 Bellwoods Avenue, Toronto, Ontario M6J 2K6",
+			}, nil
+		case strings.Contains(lower, "1372 queen"):
+			return geocode.Location{
+				Latitude:       43.6636,
+				Longitude:      -79.3335,
+				DisplayName:    "Lambo's Deli, 1372, Queen Street East, Toronto, Ontario, M4L 1E2, Canada",
+				ConciseAddress: "1372 Queen Street East, Toronto, Ontario M4L 1E2",
+			}, nil
+		}
+		return geocode.Location{}, geocode.ErrNoResult
+	}}
+
+	output, err := Run(context.Background(), Input{
+		Payload: api.SharePayload{Url: strPtr("https://www.instagram.com/lambosdeli/")},
+	}, Deps{Fetcher: &fakeFetcher{err: errors.New("should not fetch caption")}, ProfileFetcher: profileFetcher, Geocoder: geocoder})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if output.Status != api.SubmissionStatusResolved || len(output.Extractions) != 2 || len(output.Pins) != 2 {
+		t.Fatalf("status/extractions/pins = %q/%d/%d, want resolved/2/2: extractions=%+v stages=%+v", output.Status, len(output.Extractions), len(output.Pins), output.Extractions, output.Stages)
+	}
+	for _, query := range geocoder.queries {
+		lower := strings.ToLower(query)
+		for _, junk := range []string{"followers", "following", "lambo’s", "deli"} {
+			if strings.Contains(lower, junk) {
+				t.Errorf("geocoder query %q contains MetaDescription noise %q; all=%v", query, junk, geocoder.queries)
+			}
+		}
+	}
+}
+
+func TestRunWebsiteFollowsLocationPagesForMultipleBranches(t *testing.T) {
+	captionText := "Check out @spot #toronto"
+	profileFetcher := &fakeProfileFetcher{profile: instagram.Profile{
+		Handle:        "spot",
+		FullName:      "Spot",
+		WebsiteLinks:  []string{"https://spot.example/"},
+		PostCaptions:  nil,
+		MetaDescription: "Spot",
+	}}
+	pages := map[string]website.Page{
+		"https://spot.example/": {
+			URL:   "https://spot.example/",
+			Title: "Spot",
+			Text:  "Visit Spot in Toronto.",
+			Links: []string{
+				"https://spot.example/locations",
+				"https://spot.example/about",
+				"https://other.example/locations",
+			},
+		},
+		"https://spot.example/locations": {
+			URL:   "https://spot.example/locations",
+			Title: "Spot Locations",
+			Text:  "Downtown: 10 King St, Toronto, ON M5H 2N2\nUptown: 20 Queen St, Toronto, ON M5H 2N2",
+		},
+	}
+	websiteFetcher := &fakeWebsiteFetcher{pages: pages}
+	geocoder := &fakeGeocoder{handler: func(query string) (geocode.Location, error) {
+		lower := strings.ToLower(query)
+		switch {
+		case strings.Contains(lower, "10 king"):
+			return geocode.Location{Latitude: 43.648, Longitude: -79.379, DisplayName: "Spot, 10, King Street, Toronto, Ontario, M5H 2N2, Canada", ConciseAddress: "10 King Street, Toronto, Ontario M5H 2N2"}, nil
+		case strings.Contains(lower, "20 queen"):
+			return geocode.Location{Latitude: 43.652, Longitude: -79.381, DisplayName: "Spot, 20, Queen Street, Toronto, Ontario, M5H 2N2, Canada", ConciseAddress: "20 Queen Street, Toronto, Ontario M5H 2N2"}, nil
+		}
+		return geocode.Location{}, geocode.ErrNoResult
+	}}
+
+	output, err := Run(context.Background(), Input{
+		Payload: api.SharePayload{Url: strPtr("https://www.instagram.com/p/LocationsPage/"), Text: &captionText},
+	}, Deps{Fetcher: &fakeFetcher{}, ProfileFetcher: profileFetcher, WebsiteFetcher: websiteFetcher, Geocoder: geocoder})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if stageStatus(output.Stages, api.FetchWebsite) != api.StageStatusSucceeded {
+		t.Fatalf("fetch_website should succeed: %+v", output.Stages)
+	}
+	if len(output.Extractions) != 2 || len(output.Pins) != 2 {
+		t.Fatalf("extractions/pins = %d/%d, want 2/2: %+v", len(output.Extractions), len(output.Pins), output.Extractions)
+	}
+	for _, extraction := range output.Extractions {
+		if extraction.RestaurantName != "Spot" || extraction.EvidenceTypeUsed != api.EvidenceTypeWebsite {
+			t.Errorf("extraction = %+v, want shared Spot website branch", extraction)
+		}
+	}
+	seenURLs := map[string]bool{}
+	for _, fetched := range websiteFetcher.urls {
+		seenURLs[fetched] = true
+	}
+	if !seenURLs["https://spot.example/"] || !seenURLs["https://spot.example/locations"] {
+		t.Errorf("website fetch urls = %v, want homepage + same-site locations page", websiteFetcher.urls)
+	}
+	for _, fetched := range websiteFetcher.urls {
+		if strings.Contains(fetched, "other.example") || strings.HasSuffix(fetched, "/about") {
+			t.Errorf("website fetch followed unrelated link %q; all=%v", fetched, websiteFetcher.urls)
+		}
+	}
+}
+
+func TestRunRejectsInferredProfileWhenCaptionIdentityDoesNotMatch(t *testing.T) {
+	captionText := "We are at the famous Lambos Deli in Toronto #lambosdeli #torontofood"
+	profileFetcher := &fakeProfileFetcher{profiles: map[string]instagram.Profile{
+		"lambosdeli": {Handle: "lambosdeli", FullName: "Unrelated Bakery", Bio: "176 Bellwoods Ave.\nToronto, ON"},
+	}}
+	geocoder := &fakeGeocoder{handler: func(query string) (geocode.Location, error) {
+		return geocode.Location{Latitude: 43.6471, Longitude: -79.4146, ConciseAddress: "176 Bellwoods Avenue, Toronto, Ontario M6J 2K6"}, nil
+	}}
+
+	output, err := Run(context.Background(), Input{
+		Payload: api.SharePayload{Url: strPtr("https://www.instagram.com/p/CvAonmztJ8-/"), Text: &captionText},
+	}, Deps{Fetcher: &fakeFetcher{}, ProfileFetcher: profileFetcher, Geocoder: geocoder})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if len(output.Extractions) != 0 || len(output.Pins) != 0 {
+		t.Fatalf("extractions/pins = %d/%d, want 0/0 for identity mismatch", len(output.Extractions), len(output.Pins))
+	}
+	if len(geocoder.queries) != 0 {
+		t.Errorf("geocoder queries = %v, want none after identity mismatch", geocoder.queries)
+	}
+	if stageStatus(output.Stages, api.FetchProfile) != api.StageStatusFailed {
+		t.Errorf("fetch_profile should fail for identity mismatch: %+v", output.Stages)
+	}
+	stageSummary := ""
+	for _, stage := range output.Stages {
+		if stage.Name == api.FetchProfile {
+			stageSummary = stage.Summary
+		}
+	}
+	if !strings.Contains(stageSummary, "did not match caption") {
+		t.Errorf("fetch_profile summary = %q, want identity mismatch reason", stageSummary)
 	}
 }
 

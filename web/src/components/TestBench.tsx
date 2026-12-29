@@ -150,10 +150,11 @@ export function TestBench({
         <p className="eyebrow">Local share-flow test bench</p>
         <h1>Restaurant Pull</h1>
         <p className="subtitle">
-          Simulate fixture-backed shares or submit a real public Instagram URL
-          for caption fetch, deterministic extraction, linked-profile/website
-          fallbacks, and OpenStreetMap geocoding. Fixture outputs remain mock
-          data; Real Share outputs are labeled by provenance.
+          Simulate fixture-backed shares or submit a real public Instagram post,
+          reel, or profile URL for caption/profile extraction,
+          linked-profile/website location fallbacks, and OpenStreetMap
+          geocoding. Fixture outputs remain mock data; Real Share outputs are
+          labeled by provenance.
         </p>
       </header>
 

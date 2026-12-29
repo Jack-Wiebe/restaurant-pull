@@ -19,7 +19,7 @@ export function RealShareForm({ onSubmit, submitting }: RealShareFormProps) {
 
     const trimmedUrl = url.trim();
     if (!trimmedUrl) {
-      setValidationError("Paste an Instagram post or reel URL.");
+      setValidationError("Paste an Instagram post, reel, or profile URL.");
       return;
     }
 
@@ -35,10 +35,10 @@ export function RealShareForm({ onSubmit, submitting }: RealShareFormProps) {
   return (
     <form className="card simulator-form" onSubmit={handleSubmit}>
       <p className="mock-note">
-        Real Share fetches a public Instagram caption from its embed page, runs
-        deterministic caption-address extraction, attempts linked-profile and
-        website fallbacks when needed, and geocodes with
-        OpenStreetMap/Nominatim.
+        Real Share fetches a public Instagram caption from its embed page or
+        accepts a public restaurant profile URL directly, runs deterministic
+        caption/profile address extraction, follows linked profile and website
+        location pages when needed, and geocodes with OpenStreetMap/Nominatim.
       </p>
 
       <div className="field">
@@ -48,7 +48,7 @@ export function RealShareForm({ onSubmit, submitting }: RealShareFormProps) {
           type="text"
           value={url}
           onChange={(event) => setUrl(event.target.value)}
-          placeholder="https://www.instagram.com/p/... or /reel/..."
+          placeholder="https://www.instagram.com/p/..., /reel/..., or /username/"
           disabled={submitting}
         />
       </div>

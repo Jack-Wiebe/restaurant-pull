@@ -641,8 +641,8 @@ func TestRealSubmissionValidationErrors(t *testing.T) {
 			wantCode: "unsupported_url",
 		},
 		{
-			name:     "profile URL",
-			payload:  api.SharePayload{Url: strPtr("https://www.instagram.com/someone/")},
+			name:     "reserved profile path",
+			payload:  api.SharePayload{Url: strPtr("https://www.instagram.com/explore/")},
 			wantCode: "unsupported_url",
 		},
 	}
@@ -787,6 +787,65 @@ func (f *fakeWebsiteFetcher) FetchPage(_ context.Context, rawURL string) (websit
 	f.calls++
 	f.last = rawURL
 	return f.page, f.err
+}
+
+func TestRealSubmissionDirectProfileURLResolves(t *testing.T) {
+	fetcher := &fakeFetcher{err: errFakeFetch}
+	profileFetcher := &fakeProfileFetcher{profile: instagram.Profile{
+		Handle:   "lambosdeli",
+		FullName: "Lambo’s Deli",
+		Bio:      "From our deli to your belly\n📍 176 Bellwoods Ave.\nToronto, ON",
+	}}
+	geocoder := &fakeGeocoder{location: geocode.Location{
+		Latitude:       43.6471,
+		Longitude:      -79.4146,
+		DisplayName:    "Lambo’s Deli & Grocery, 176, Bellwoods Avenue, Toronto, Ontario, M6J 2K6, Canada",
+		ConciseAddress: "176 Bellwoods Avenue, Toronto, Ontario M6J 2K6",
+	}}
+	ts, _ := newTestServer(t, "",
+		WithFetcher(fetcher),
+		WithProfileFetcher(profileFetcher),
+		WithGeocoder(geocoder),
+	)
+
+	resp, data := doJSONRequest(t, http.MethodPost, ts.URL+"/v1/submissions", api.CreateSubmissionRequest{
+		Payload: api.SharePayload{Url: strPtr("https://www.instagram.com/lambosdeli/")},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status = %d, want 201; body=%s", resp.StatusCode, data)
+	}
+	var created api.Submission
+	if err := json.Unmarshal(data, &created); err != nil {
+		t.Fatal(err)
+	}
+	if fetcher.calls != 0 {
+		t.Errorf("caption fetcher calls = %d, want 0 for profile URL", fetcher.calls)
+	}
+	if profileFetcher.calls != 1 || profileFetcher.last != "lambosdeli" {
+		t.Errorf("profile fetcher calls=%d last=%q, want lambosdeli", profileFetcher.calls, profileFetcher.last)
+	}
+	if created.Status != api.SubmissionStatusResolved || created.Mode != api.SubmissionModeReal {
+		t.Errorf("status/mode = %q/%q, want resolved/real", created.Status, created.Mode)
+	}
+	if len(created.PayloadTypes) != 1 || created.PayloadTypes[0] != api.PayloadTypeUrl {
+		t.Errorf("payloadTypes = %v, want [url]", created.PayloadTypes)
+	}
+	if len(created.Extractions) != 1 || created.Extractions[0].RestaurantName != "Lambo’s Deli" || created.Extractions[0].Address != "176 Bellwoods Avenue, Toronto, Ontario M6J 2K6" {
+		t.Errorf("extractions = %+v", created.Extractions)
+	}
+	if len(created.Pins) != 1 || created.Pins[0].Label != "Lambo’s Deli" {
+		t.Errorf("pins = %+v", created.Pins)
+	}
+	if len(created.EvidenceProfile) != 1 || created.EvidenceProfile[0] != api.EvidenceTypeLinkedProfile {
+		t.Errorf("evidenceProfile = %v, want [linked_profile]", created.EvidenceProfile)
+	}
+	stageStatuses := map[api.StageName]api.StageStatus{}
+	for _, stage := range created.Stages {
+		stageStatuses[stage.Name] = stage.Status
+	}
+	if stageStatuses[api.FetchCaption] != api.StageStatusSkipped || stageStatuses[api.ExtractCandidate] != api.StageStatusSkipped || stageStatuses[api.FetchProfile] != api.StageStatusSucceeded {
+		t.Errorf("stages = %+v, want skipped fetch_caption/extract_candidate and succeeded fetch_profile", created.Stages)
+	}
 }
 
 func TestRealSubmissionTier1LinkedProfileResolves(t *testing.T) {

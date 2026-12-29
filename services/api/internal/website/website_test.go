@@ -52,6 +52,49 @@ func TestParseHTMLCollectsTitleTextAndStructuredAddress(t *testing.T) {
 	}
 }
 
+func TestParseHTMLCollectsMultipleStructuredPlaces(t *testing.T) {
+	html := []byte(`<html><head><script type="application/ld+json">
+		[{"@context":"https://schema.org","@type":"Restaurant","name":"Spot","address":{"@type":"PostalAddress","streetAddress":"10 King St","addressLocality":"Toronto","addressRegion":"ON","postalCode":"M5H 2N2"}},
+		 {"@context":"https://schema.org","@type":"Restaurant","name":"Spot","address":{"@type":"PostalAddress","streetAddress":"20 Queen St","addressLocality":"Toronto","addressRegion":"ON","postalCode":"M5H 2N2"}}]
+	</script></head><body><p>Two locations</p></body></html>`)
+	page := ParseHTML(html, "https://spot.example/locations")
+	if len(page.Places) != 2 {
+		t.Fatalf("Places = %+v, want 2", page.Places)
+	}
+	if page.Places[0].Address != "10 King St, Toronto, ON M5H 2N2" || page.Places[1].Address != "20 Queen St, Toronto, ON M5H 2N2" {
+		t.Errorf("Places = %+v, want both addresses", page.Places)
+	}
+}
+
+func TestLocationPageLinksFiltersSameSiteLocationPaths(t *testing.T) {
+	page := Page{
+		URL: "https://spot.example/",
+		Links: []string{
+			"https://spot.example/locations",
+			"https://www.spot.example/contact",
+			"https://spot.example/locations/downtown",
+			"https://spot.example/about",
+			"https://spot.example/menu",
+			"https://other.example/locations",
+			"https://spot.example/",
+		},
+	}
+	got := LocationPageLinks(page)
+	want := []string{
+		"https://spot.example/locations",
+		"https://www.spot.example/contact",
+		"https://spot.example/locations/downtown",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("LocationPageLinks() = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("LocationPageLinks()[%d] = %q, want %q", i, got[i], want[i])
+		}
+	}
+}
+
 func TestValidateFetchURLBlocksUnsafeTargets(t *testing.T) {
 	unsafe := []string{
 		"file:///etc/passwd",
