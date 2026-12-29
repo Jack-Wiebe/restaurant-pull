@@ -146,3 +146,50 @@ func TestStoreConcurrentCreates(t *testing.T) {
 		t.Errorf("List() len = %d, want %d", got, n)
 	}
 }
+
+func TestStoreMigratesLegacySingularSubmission(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "submissions.json")
+	legacy := `{
+  "submissions": [
+    {
+      "id": "11111111-1111-4111-8111-111111111111",
+      "createdAt": "2026-12-27T12:00:00Z",
+      "payload": {"url": "https://www.instagram.com/p/legacy/", "text": "Lunch at Joe's Pizza, 7 Carmine St, New York, NY 10014"},
+      "payloadTypes": ["url", "text"],
+      "evidenceProfile": ["caption"],
+      "status": "resolved",
+      "mode": "real",
+      "stages": [],
+      "extraction": {
+        "restaurantName": "Joe's Pizza",
+        "address": "7 Carmine St, New York, NY 10014",
+        "evidenceTypeUsed": "caption",
+        "source": "real"
+      },
+      "pin": {
+        "label": "Joe's Pizza",
+        "address": "7 Carmine St, New York, NY 10014",
+        "latitude": 40.730556,
+        "longitude": -74.00249
+      }
+    }
+  ]
+}`
+	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(path)
+	if err != nil {
+		t.Fatalf("New(legacy) error = %v", err)
+	}
+	list := s.List()
+	if len(list) != 1 {
+		t.Fatalf("List() len = %d, want 1", len(list))
+	}
+	if len(list[0].Extractions) != 1 || list[0].Extractions[0].RestaurantName != "Joe's Pizza" {
+		t.Errorf("Extractions = %+v, want migrated singular extraction", list[0].Extractions)
+	}
+	if len(list[0].Pins) != 1 || list[0].Pins[0].Label != "Joe's Pizza" {
+		t.Errorf("Pins = %+v, want migrated singular pin", list[0].Pins)
+	}
+}

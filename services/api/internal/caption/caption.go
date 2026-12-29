@@ -41,6 +41,8 @@ var (
 
 	hashtagPattern     = regexp.MustCompile(`#([\p{L}\p{N}_]{2,})`)
 	capitalizedPattern = regexp.MustCompile(`\b([A-Z][a-z]{2,})\b`)
+
+	leadingConnectorPattern = regexp.MustCompile(`(?i)^(?:and\s+then|then|and|also|next|plus|finally|followed\s+by|or)\b[\s,:;.\-–—]*`)
 )
 
 // AddressCandidate is a street address clue, either complete or partial.
@@ -49,7 +51,7 @@ type AddressCandidate struct {
 	Complete bool
 }
 
-// Extract parses the caption for a restaurant name and a supported address.
+// Extract parses the caption for the first restaurant name and supported address.
 func Extract(caption string) (Result, error) {
 	normalized := normalizeCaption(caption)
 	if normalized == "" {
@@ -61,11 +63,39 @@ func Extract(caption string) (Result, error) {
 		return Result{}, ErrNoAddress
 	}
 
+	results := resultsFromMatches(normalized, matches)
+	if len(results) == 0 {
+		if prefixName := extractName(normalized[:matches[0][2]]); prefixName == "" {
+			return Result{}, ErrNoRestaurantName
+		}
+		return Result{}, ErrNoAddress
+	}
+	return results[0], nil
+}
+
+// ExtractAll parses every complete restaurant name + address pair in a caption.
+func ExtractAll(caption string) []Result {
+	normalized := normalizeCaption(caption)
+	if normalized == "" {
+		return nil
+	}
+	matches := addressPattern.FindAllStringSubmatchIndex(normalized, -1)
+	if len(matches) == 0 {
+		return nil
+	}
+	return resultsFromMatches(normalized, matches)
+}
+
+func resultsFromMatches(normalized string, matches [][]int) []Result {
+	results := make([]Result, 0, len(matches))
+	previousEnd := 0
 	for _, match := range matches {
 		addressStart := match[2]
 		address := addressFromMatch(normalized, match)
+		segment := normalized[previousEnd:addressStart]
+		previousEnd = match[1]
 
-		name := extractName(normalized[:addressStart])
+		name := extractName(segment)
 		if name == "" {
 			continue
 		}
@@ -73,13 +103,9 @@ func Extract(caption string) (Result, error) {
 		if err := validateResult(result); err != nil {
 			continue
 		}
-		return result, nil
+		results = append(results, result)
 	}
-
-	if prefixName := extractName(normalized[:matches[0][0]]); prefixName == "" {
-		return Result{}, ErrNoRestaurantName
-	}
-	return Result{}, ErrNoAddress
+	return results
 }
 
 func addressFromMatch(normalized string, match []int) string {
@@ -364,6 +390,7 @@ func trimName(value string) string {
 	})
 	value = strings.TrimSpace(value)
 	value = stripTrailingParentheticals(value)
+	value = trimLeadingConnectors(value)
 	value = strings.Trim(value, "\"'“”‘’")
 	value = trimNameSeparators(value)
 	// Remove trailing conversational filler that commonly follows a cue.
@@ -376,6 +403,16 @@ func trimName(value string) string {
 		}
 	}
 	return trimNameSeparators(value)
+}
+
+func trimLeadingConnectors(value string) string {
+	for {
+		match := leadingConnectorPattern.FindStringIndex(value)
+		if match == nil || match[0] != 0 {
+			return strings.TrimSpace(value)
+		}
+		value = strings.TrimSpace(value[match[1]:])
+	}
 }
 
 func trimNameSeparators(value string) string {

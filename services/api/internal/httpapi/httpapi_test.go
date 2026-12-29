@@ -84,8 +84,8 @@ func TestListFixtures(t *testing.T) {
 	if err := json.Unmarshal(data, &list); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}
-	if len(list.Fixtures) != 5 {
-		t.Fatalf("fixtures len = %d, want 5", len(list.Fixtures))
+	if len(list.Fixtures) != 6 {
+		t.Fatalf("fixtures len = %d, want 6", len(list.Fixtures))
 	}
 }
 
@@ -141,11 +141,11 @@ func TestCreateListAndGetSubmission(t *testing.T) {
 	if created.Status != api.SubmissionStatusResolved || created.Mode != api.SubmissionModeMock {
 		t.Errorf("status/mode = %q/%q, want resolved/mock", created.Status, created.Mode)
 	}
-	if created.Extraction == nil || *created.Extraction != fx.ExpectedExtraction {
-		t.Errorf("extraction = %+v, want %+v", created.Extraction, fx.ExpectedExtraction)
+	if len(created.Extractions) != len(fx.ExpectedExtractions) || created.Extractions[0] != fx.ExpectedExtractions[0] {
+		t.Errorf("extractions = %+v, want %+v", created.Extractions, fx.ExpectedExtractions)
 	}
-	if created.Pin == nil || *created.Pin != fx.ExpectedPin {
-		t.Errorf("pin = %+v, want %+v", created.Pin, fx.ExpectedPin)
+	if len(created.Pins) != len(fx.ExpectedPins) || created.Pins[0] != fx.ExpectedPins[0] {
+		t.Errorf("pins = %+v, want %+v", created.Pins, fx.ExpectedPins)
 	}
 	if len(created.Stages) != 6 {
 		t.Errorf("stages len = %d, want 6", len(created.Stages))
@@ -155,8 +155,8 @@ func TestCreateListAndGetSubmission(t *testing.T) {
 			t.Errorf("stage %q source = %q, want mock", stage.Name, stage.Source)
 		}
 	}
-	if created.Extraction == nil || created.Extraction.Source != api.ProvenanceMock {
-		t.Errorf("extraction source = %+v, want mock", created.Extraction)
+	if len(created.Extractions) != 1 || created.Extractions[0].Source != api.ProvenanceMock {
+		t.Errorf("extraction source = %+v, want mock", created.Extractions)
 	}
 	if len(created.PayloadTypes) == 0 {
 		t.Error("payloadTypes is empty")
@@ -471,11 +471,11 @@ func TestRealSubmissionFetchExtractGeocodeSuccess(t *testing.T) {
 		EvidenceTypeUsed: api.EvidenceTypeCaption,
 		Source:           api.ProvenanceReal,
 	}
-	if created.Extraction == nil || *created.Extraction != wantExtraction {
-		t.Errorf("extraction = %+v, want %+v", created.Extraction, wantExtraction)
+	if len(created.Extractions) != 1 || created.Extractions[0] != wantExtraction {
+		t.Errorf("extraction = %+v, want %+v", created.Extractions, wantExtraction)
 	}
-	if created.Pin == nil || created.Pin.Label != "Joe's Pizza" || created.Pin.Latitude != 40.730556 || created.Pin.Longitude != -74.00249 {
-		t.Errorf("pin = %+v", created.Pin)
+	if len(created.Pins) != 1 || created.Pins[0].Label != "Joe's Pizza" || created.Pins[0].Latitude != 40.730556 || created.Pins[0].Longitude != -74.00249 {
+		t.Errorf("pin = %+v", created.Pins)
 	}
 	if fetcher.calls != 1 || fetcher.lastURL != "https://www.instagram.com/reel/AbC_1/" {
 		t.Errorf("fetcher calls=%d lastURL=%q", fetcher.calls, fetcher.lastURL)
@@ -525,11 +525,11 @@ func TestRealSubmissionManualCaptionSkipsFetch(t *testing.T) {
 	if len(created.Stages) < 2 || created.Stages[1].Name != api.FetchCaption || created.Stages[1].Status != api.StageStatusSkipped || created.Stages[1].Source != api.ProvenanceReal {
 		t.Errorf("fetch stage = %+v, want skipped real", created.Stages)
 	}
-	if created.Extraction == nil || created.Extraction.RestaurantName != "Pai Northern Thai Kitchen" {
-		t.Errorf("extraction = %+v", created.Extraction)
+	if len(created.Extractions) != 1 || created.Extractions[0].RestaurantName != "Pai Northern Thai Kitchen" {
+		t.Errorf("extraction = %+v", created.Extractions)
 	}
-	if created.Pin == nil || created.Pin.Latitude != 43.65 {
-		t.Errorf("pin = %+v", created.Pin)
+	if len(created.Pins) != 1 || created.Pins[0].Latitude != 43.65 {
+		t.Errorf("pin = %+v", created.Pins)
 	}
 }
 
@@ -627,8 +627,8 @@ func TestRealSubmissionExtractionFailureStoredFailed(t *testing.T) {
 	if created.Status != api.SubmissionStatusFailed || created.Mode != api.SubmissionModeReal {
 		t.Errorf("status/mode = %q/%q, want failed/real", created.Status, created.Mode)
 	}
-	if created.Extraction != nil || created.Pin != nil {
-		t.Errorf("extraction/pin = %v/%v, want nil", created.Extraction, created.Pin)
+	if len(created.Extractions) != 0 || len(created.Pins) != 0 {
+		t.Errorf("extractions/pins = %v/%v, want empty", created.Extractions, created.Pins)
 	}
 	if geocoder.calls != 0 {
 		t.Error("geocoder should not be called when extraction fails")
@@ -662,11 +662,11 @@ func TestRealSubmissionGeocodeFailureKeepsExtractionNoPin(t *testing.T) {
 	if created.Status != api.SubmissionStatusFailed || created.Mode != api.SubmissionModeReal {
 		t.Errorf("status/mode = %q/%q, want failed/real", created.Status, created.Mode)
 	}
-	if created.Extraction == nil || created.Extraction.Source != api.ProvenanceReal {
-		t.Errorf("extraction = %+v, want real extraction", created.Extraction)
+	if len(created.Extractions) != 1 || created.Extractions[0].Source != api.ProvenanceReal {
+		t.Errorf("extraction = %+v, want real extraction", created.Extractions)
 	}
-	if created.Pin != nil {
-		t.Errorf("pin = %+v, want nil", created.Pin)
+	if len(created.Pins) != 0 {
+		t.Errorf("pins = %+v, want empty", created.Pins)
 	}
 	foundFailed := false
 	for _, stage := range created.Stages {
@@ -773,15 +773,15 @@ func TestRealSubmissionTier1LinkedProfileResolves(t *testing.T) {
 	if created.Mode != api.SubmissionModeReal || created.Status != api.SubmissionStatusResolved {
 		t.Errorf("mode/status = %q/%q, want real/resolved", created.Mode, created.Status)
 	}
-	if created.Extraction == nil ||
-		created.Extraction.RestaurantName != "J's Steak Frites" ||
-		created.Extraction.Address != "577 College Street, Toronto, Ontario M6G 1B2" ||
-		created.Extraction.EvidenceTypeUsed != api.EvidenceTypeLinkedProfile ||
-		created.Extraction.Source != api.ProvenanceReal {
-		t.Errorf("extraction = %+v", created.Extraction)
+	if len(created.Extractions) != 1 ||
+		created.Extractions[0].RestaurantName != "J's Steak Frites" ||
+		created.Extractions[0].Address != "577 College Street, Toronto, Ontario M6G 1B2" ||
+		created.Extractions[0].EvidenceTypeUsed != api.EvidenceTypeLinkedProfile ||
+		created.Extractions[0].Source != api.ProvenanceReal {
+		t.Errorf("extraction = %+v", created.Extractions)
 	}
-	if created.Pin == nil || created.Pin.Label != "J's Steak Frites" || created.Pin.Address != "577 College Street, Toronto, Ontario M6G 1B2" || created.Pin.Latitude != 43.6552526 {
-		t.Errorf("pin = %+v", created.Pin)
+	if len(created.Pins) != 1 || created.Pins[0].Label != "J's Steak Frites" || created.Pins[0].Address != "577 College Street, Toronto, Ontario M6G 1B2" || created.Pins[0].Latitude != 43.6552526 {
+		t.Errorf("pin = %+v", created.Pins)
 	}
 	if profileFetcher.calls != 1 || profileFetcher.last != "jssteakfrites" {
 		t.Errorf("profile fetcher calls=%d last=%q", profileFetcher.calls, profileFetcher.last)
@@ -828,10 +828,41 @@ func TestRealSubmissionWebsiteTierUsesInjectedFetcher(t *testing.T) {
 	if err := json.Unmarshal(data, &created); err != nil {
 		t.Fatal(err)
 	}
-	if created.Status != api.SubmissionStatusResolved || created.Extraction == nil || created.Extraction.EvidenceTypeUsed != api.EvidenceTypeWebsite {
+	if created.Status != api.SubmissionStatusResolved || len(created.Extractions) != 1 || created.Extractions[0].EvidenceTypeUsed != api.EvidenceTypeWebsite {
 		t.Errorf("submission = %+v", created)
 	}
 	if websiteFetcher.calls != 1 || websiteFetcher.last != "https://restaurant.example/menu" {
 		t.Errorf("website fetch calls=%d last=%q", websiteFetcher.calls, websiteFetcher.last)
+	}
+}
+
+func TestCreateSubmissionMultiFixtureReturnsArrays(t *testing.T) {
+	ts, catalog := newTestServer(t, "")
+	fx, ok := catalog.Get("multi-caption-address")
+	if !ok {
+		t.Fatal("multi-caption-address fixture missing")
+	}
+	resp, data := doJSONRequest(t, http.MethodPost, ts.URL+"/v1/submissions", api.CreateSubmissionRequest{
+		Payload:    fx.Payload,
+		Simulation: &api.SimulationInput{FixtureId: fx.Id},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status = %d, want 201; body=%s", resp.StatusCode, data)
+	}
+	var created api.Submission
+	if err := json.Unmarshal(data, &created); err != nil {
+		t.Fatal(err)
+	}
+	if len(created.Extractions) != 2 || len(created.Pins) != 2 {
+		t.Fatalf("extractions/pins = %d/%d, want 2/2", len(created.Extractions), len(created.Pins))
+	}
+	if created.Extractions[0].RestaurantName != "Joe's Pizza" || created.Extractions[1].RestaurantName != "Via Carota" {
+		t.Errorf("extractions = %+v", created.Extractions)
+	}
+	if created.Pins[0].Label != "Joe's Pizza" || created.Pins[1].Label != "Via Carota" {
+		t.Errorf("pins = %+v", created.Pins)
+	}
+	if created.Mode != api.SubmissionModeMock {
+		t.Errorf("mode = %q, want mock", created.Mode)
 	}
 }

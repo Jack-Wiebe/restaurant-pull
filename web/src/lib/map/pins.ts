@@ -8,11 +8,12 @@ export interface PinMarker extends MapPin {
 export function pinsFromSubmissions(submissions: Submission[]): PinMarker[] {
   const pins: PinMarker[] = [];
   for (const submission of submissions) {
-    if (!submission.pin) continue;
-    pins.push({
-      ...submission.pin,
-      id: submission.id,
-      submissionId: submission.id,
+    (submission.pins ?? []).forEach((pin, index) => {
+      pins.push({
+        ...pin,
+        id: `${submission.id}-${index}`,
+        submissionId: submission.id,
+      });
     });
   }
   return pins;

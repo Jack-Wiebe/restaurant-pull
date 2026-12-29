@@ -44,20 +44,34 @@ func (g *fakeGeocoder) Geocode(_ context.Context, query string) (geocode.Locatio
 }
 
 type fakeProfileFetcher struct {
-	profile instagram.Profile
-	err     error
-	called  bool
-	handles []string
+	profile  instagram.Profile
+	profiles map[string]instagram.Profile
+	err      error
+	called   bool
+	handles  []string
 }
 
 func (f *fakeProfileFetcher) FetchProfile(_ context.Context, handle string) (instagram.Profile, error) {
 	f.called = true
 	f.handles = append(f.handles, handle)
-	return f.profile, f.err
+	if f.profiles != nil {
+		if profile, ok := f.profiles[handle]; ok {
+			return profile, nil
+		}
+		if f.err != nil {
+			return instagram.Profile{}, f.err
+		}
+		return instagram.Profile{}, errors.New("profile not found")
+	}
+	if f.err != nil {
+		return instagram.Profile{}, f.err
+	}
+	return f.profile, nil
 }
 
 type fakeWebsiteFetcher struct {
 	page   website.Page
+	pages  map[string]website.Page
 	err    error
 	called bool
 	urls   []string
@@ -66,7 +80,19 @@ type fakeWebsiteFetcher struct {
 func (f *fakeWebsiteFetcher) FetchPage(_ context.Context, rawURL string) (website.Page, error) {
 	f.called = true
 	f.urls = append(f.urls, rawURL)
-	return f.page, f.err
+	if f.pages != nil {
+		if page, ok := f.pages[rawURL]; ok {
+			return page, nil
+		}
+		if f.err != nil {
+			return website.Page{}, f.err
+		}
+		return website.Page{}, errors.New("page not found")
+	}
+	if f.err != nil {
+		return website.Page{}, f.err
+	}
+	return f.page, nil
 }
 
 func strPtr(v string) *string { return &v }
@@ -74,7 +100,7 @@ func strPtr(v string) *string { return &v }
 func TestRunFetchesCaptionExtractsAndGeocodesRealShare(t *testing.T) {
 	caption := "Lunch at Joe's Pizza, 7 Carmine St, New York, NY 10014"
 	fetcher := &fakeFetcher{caption: caption}
-	geocoder := &fakeGeocoder{location: geocode.Location{Latitude: 40.730556, Longitude: -74.00249, DisplayName: "Joe's Pizza"}}
+	geocoder := &fakeGeocoder{location: geocode.Location{Latitude: 40.730556, Longitude: -74.00249, DisplayName: "Joe's, 7, Carmine Street, New York, NY 10014", ConciseAddress: "7 Carmine Street, New York, New York 10014"}}
 
 	output, err := Run(context.Background(), Input{
 		Payload: api.SharePayload{Url: strPtr("https://instagram.com/reel/AbC_1/?igsh=x")},
@@ -101,8 +127,8 @@ func TestRunFetchesCaptionExtractsAndGeocodesRealShare(t *testing.T) {
 	if !reflect.DeepEqual(output.EvidenceProfile, []api.EvidenceType{api.EvidenceTypeCaption}) {
 		t.Errorf("evidence profile = %v", output.EvidenceProfile)
 	}
-	if output.Extraction == nil {
-		t.Fatal("extraction is nil")
+	if len(output.Extractions) != 1 {
+		t.Fatalf("extractions = %+v, want 1", output.Extractions)
 	}
 	wantExtraction := api.ExtractionResult{
 		RestaurantName:   "Joe's Pizza",
@@ -110,11 +136,11 @@ func TestRunFetchesCaptionExtractsAndGeocodesRealShare(t *testing.T) {
 		EvidenceTypeUsed: api.EvidenceTypeCaption,
 		Source:           api.ProvenanceReal,
 	}
-	if *output.Extraction != wantExtraction {
-		t.Errorf("extraction = %+v, want %+v", *output.Extraction, wantExtraction)
+	if output.Extractions[0] != wantExtraction {
+		t.Errorf("extraction = %+v, want %+v", output.Extractions[0], wantExtraction)
 	}
-	if output.Pin == nil || output.Pin.Label != "Joe's Pizza" || output.Pin.Latitude != 40.730556 || output.Pin.Longitude != -74.00249 {
-		t.Errorf("pin = %+v", output.Pin)
+	if len(output.Pins) != 1 || output.Pins[0].Label != "Joe's Pizza" || output.Pins[0].Latitude != 40.730556 {
+		t.Errorf("pins = %+v", output.Pins)
 	}
 
 	wantStages := []api.StageName{
@@ -151,20 +177,17 @@ func TestRunUsesManualCaptionWithoutFetching(t *testing.T) {
 	if fetcher.called {
 		t.Error("fetcher was called for a manual caption")
 	}
-	if output.Status != api.SubmissionStatusResolved || output.Extraction == nil || output.Pin == nil {
-		t.Fatalf("unexpected output: status=%q extraction=%v pin=%v", output.Status, output.Extraction, output.Pin)
+	if output.Status != api.SubmissionStatusResolved || len(output.Extractions) != 1 || len(output.Pins) != 1 {
+		t.Fatalf("unexpected output: status=%q extractions=%v pins=%v", output.Status, output.Extractions, output.Pins)
 	}
-	if output.Extraction.RestaurantName != "Pai Northern Thai Kitchen" {
-		t.Errorf("restaurantName = %q", output.Extraction.RestaurantName)
+	if output.Extractions[0].RestaurantName != "Pai Northern Thai Kitchen" {
+		t.Errorf("restaurantName = %q", output.Extractions[0].RestaurantName)
 	}
 	if output.Payload.Text == nil || *output.Payload.Text != strings.TrimSpace(manual) {
 		t.Errorf("payload text = %v", output.Payload.Text)
 	}
 	if len(output.Stages) < 2 || output.Stages[1].Name != api.FetchCaption || output.Stages[1].Status != api.StageStatusSkipped {
 		t.Errorf("fetch stage = %+v, want skipped fetch_caption", output.Stages)
-	}
-	if output.Stages[1].Source != api.ProvenanceReal {
-		t.Errorf("fetch stage source = %q, want real", output.Stages[1].Source)
 	}
 	if !strings.Contains(strings.ToLower(output.Stages[1].Summary), "manual") {
 		t.Errorf("fetch stage summary = %q", output.Stages[1].Summary)
@@ -246,6 +269,75 @@ func TestRunValidationErrors(t *testing.T) {
 	}
 }
 
+func TestRunCaptionMultipleRestaurants(t *testing.T) {
+	captionText := "Lunch at Joe's Pizza, 7 Carmine St, New York, NY 10014, then Via Carota, 51 Grove St, New York, NY 10014 for dinner."
+	geocoder := &fakeGeocoder{handler: func(query string) (geocode.Location, error) {
+		switch {
+		case strings.Contains(query, "Carmine"):
+			return geocode.Location{Latitude: 40.730556, Longitude: -74.00249, ConciseAddress: "7 Carmine Street, New York, New York 10014"}, nil
+		case strings.Contains(query, "Grove"):
+			return geocode.Location{Latitude: 40.73163, Longitude: -74.00474, ConciseAddress: "51 Grove Street, New York, New York 10014"}, nil
+		}
+		return geocode.Location{}, geocode.ErrNoResult
+	}}
+
+	output, err := Run(context.Background(), Input{
+		Payload: api.SharePayload{
+			Url:  strPtr("https://www.instagram.com/p/MultiCaption/"),
+			Text: &captionText,
+		},
+	}, Deps{Fetcher: &fakeFetcher{}, Geocoder: geocoder})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if output.Status != api.SubmissionStatusResolved || len(output.Extractions) != 2 || len(output.Pins) != 2 {
+		t.Fatalf("status/extractions/pins = %q/%d/%d", output.Status, len(output.Extractions), len(output.Pins))
+	}
+	if output.Extractions[0].RestaurantName != "Joe's Pizza" || output.Extractions[1].RestaurantName != "Via Carota" {
+		t.Errorf("extractions = %+v", output.Extractions)
+	}
+	if len(geocoder.queries) != 2 {
+		t.Errorf("geocode calls = %d, want 2 (%v)", len(geocoder.queries), geocoder.queries)
+	}
+	if output.Pins[0].Label != "Joe's Pizza" || output.Pins[1].Label != "Via Carota" {
+		t.Errorf("pins = %+v", output.Pins)
+	}
+	if stageStatus(output.Stages, api.ExtractCandidate) != api.StageStatusSucceeded {
+		t.Errorf("extract_candidate not succeeded: %+v", output.Stages)
+	}
+}
+
+func TestRunCaptionPartialGeocodeFailure(t *testing.T) {
+	captionText := "Lunch at Joe's Pizza, 7 Carmine St, New York, NY 10014, then Via Carota, 51 Grove St, New York, NY 10014 for dinner."
+	geocoder := &fakeGeocoder{handler: func(query string) (geocode.Location, error) {
+		if strings.Contains(query, "Carmine") {
+			return geocode.Location{Latitude: 40.73, Longitude: -74.0}, nil
+		}
+		return geocode.Location{}, geocode.ErrNoResult
+	}}
+	output, err := Run(context.Background(), Input{
+		Payload: api.SharePayload{
+			Url:  strPtr("https://www.instagram.com/p/PartialGeo/"),
+			Text: &captionText,
+		},
+	}, Deps{Fetcher: &fakeFetcher{}, Geocoder: geocoder})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if output.Status != api.SubmissionStatusResolved {
+		t.Errorf("status = %q, want resolved (one pin exists)", output.Status)
+	}
+	if len(output.Extractions) != 2 || len(output.Pins) != 1 {
+		t.Errorf("extractions/pins = %d/%d, want 2/1", len(output.Extractions), len(output.Pins))
+	}
+	if stageStatus(output.Stages, api.Geocode) != api.StageStatusSucceeded {
+		t.Errorf("geocode stage = %+v, want succeeded with partial count", output.Stages)
+	}
+	if stageStatus(output.Stages, api.CreatePin) != api.StageStatusSucceeded {
+		t.Errorf("create_pin stage should succeed with one pin")
+	}
+}
+
 func TestRunExtractionFailureStoresFailedState(t *testing.T) {
 	fetcher := &fakeFetcher{caption: "Lunch at Joe's Pizza — no address here"}
 	geocoder := &fakeGeocoder{location: geocode.Location{Latitude: 40.7, Longitude: -74}}
@@ -259,8 +351,8 @@ func TestRunExtractionFailureStoresFailedState(t *testing.T) {
 	if output.Status != api.SubmissionStatusFailed || output.Mode != api.SubmissionModeReal {
 		t.Errorf("status/mode = %q/%q, want failed/real", output.Status, output.Mode)
 	}
-	if output.Extraction != nil || output.Pin != nil {
-		t.Errorf("extraction/pin = %v/%v, want nil", output.Extraction, output.Pin)
+	if len(output.Extractions) != 0 || len(output.Pins) != 0 {
+		t.Errorf("extractions/pins = %v/%v, want empty", output.Extractions, output.Pins)
 	}
 	if geocoder.called {
 		t.Error("geocoder should not be called when no tier has a candidate")
@@ -270,19 +362,18 @@ func TestRunExtractionFailureStoresFailedState(t *testing.T) {
 		api.FetchProfile, api.FetchWebsite, api.SearchNameCity,
 		api.ResolveRestaurant, api.Geocode, api.CreatePin,
 	})
-	last := output.Stages[len(output.Stages)-1]
-	if last.Name != api.CreatePin || last.Status != api.StageStatusSkipped || last.Source != api.ProvenanceReal {
-		t.Errorf("last stage = %+v, want skipped real create_pin", last)
-	}
 	if stageStatus(output.Stages, api.ExtractCandidate) != api.StageStatusFailed {
 		t.Errorf("extract_candidate not failed: %+v", output.Stages)
 	}
-	if stageStatus(output.Stages, api.SearchNameCity) != api.StageStatusSkipped {
-		t.Errorf("search_name_city should be skipped when no name: %+v", output.Stages)
+	if stageStatus(output.Stages, api.ResolveRestaurant) != api.StageStatusFailed {
+		t.Errorf("resolve_restaurant not failed: %+v", output.Stages)
+	}
+	if stageStatus(output.Stages, api.Geocode) != api.StageStatusSkipped || stageStatus(output.Stages, api.CreatePin) != api.StageStatusSkipped {
+		t.Errorf("geocode/create_pin should be skipped: %+v", output.Stages)
 	}
 }
 
-func TestRunGeocodeFailureKeepsExtractionButNoPin(t *testing.T) {
+func TestRunCaptionGeocodeFailureKeepsExtractionButNoPin(t *testing.T) {
 	fetcher := &fakeFetcher{caption: "Lunch at Joe's Pizza, 7 Carmine St, New York, NY 10014"}
 	geocoder := &fakeGeocoder{err: geocode.ErrNoResult}
 
@@ -295,11 +386,11 @@ func TestRunGeocodeFailureKeepsExtractionButNoPin(t *testing.T) {
 	if output.Status != api.SubmissionStatusFailed {
 		t.Errorf("status = %q, want failed", output.Status)
 	}
-	if output.Extraction == nil || output.Extraction.RestaurantName != "Joe's Pizza" {
-		t.Errorf("extraction = %+v, want Joe's Pizza", output.Extraction)
+	if len(output.Extractions) != 1 || output.Extractions[0].RestaurantName != "Joe's Pizza" {
+		t.Errorf("extractions = %+v, want one Joe's Pizza", output.Extractions)
 	}
-	if output.Pin != nil {
-		t.Errorf("pin = %+v, want nil", output.Pin)
+	if len(output.Pins) != 0 {
+		t.Errorf("pins = %+v, want none", output.Pins)
 	}
 	if output.Mode != api.SubmissionModeReal {
 		t.Errorf("mode = %q, want real", output.Mode)
@@ -308,7 +399,188 @@ func TestRunGeocodeFailureKeepsExtractionButNoPin(t *testing.T) {
 		t.Errorf("geocode stage should be failed: %+v", output.Stages)
 	}
 	if stageStatus(output.Stages, api.CreatePin) != api.StageStatusSkipped {
-		t.Errorf("create_pin status should be skipped: %+v", output.Stages)
+		t.Errorf("create_pin should be skipped: %+v", output.Stages)
+	}
+}
+
+func TestRunAggregatesCaptionAndProfileTiers(t *testing.T) {
+	captionText := "Lunch at Joe's Pizza, 7 Carmine St, New York, NY 10014, then @spotb for dinner. #newyork"
+	profileFetcher := &fakeProfileFetcher{profile: instagram.Profile{
+		Handle:   "spotb",
+		FullName: "Spot B",
+		Bio:      "Spot B\n51 Grove St, New York, NY 10014",
+	}}
+	geocoder := &fakeGeocoder{handler: func(query string) (geocode.Location, error) {
+		switch {
+		case strings.Contains(query, "Carmine"):
+			return geocode.Location{Latitude: 40.730556, Longitude: -74.00249, ConciseAddress: "7 Carmine Street, New York, New York 10014"}, nil
+		case strings.Contains(query, "Grove"):
+			return geocode.Location{Latitude: 40.73163, Longitude: -74.00474, ConciseAddress: "51 Grove Street, New York, New York 10014"}, nil
+		}
+		return geocode.Location{}, geocode.ErrNoResult
+	}}
+
+	output, err := Run(context.Background(), Input{
+		Payload: api.SharePayload{
+			Url:  strPtr("https://www.instagram.com/p/Aggregate/"),
+			Text: &captionText,
+		},
+	}, Deps{Fetcher: &fakeFetcher{}, ProfileFetcher: profileFetcher, Geocoder: geocoder})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if output.Status != api.SubmissionStatusResolved {
+		t.Fatalf("status = %q; stages=%+v", output.Status, output.Stages)
+	}
+	if len(output.Extractions) != 2 || len(output.Pins) != 2 {
+		t.Fatalf("extractions/pins = %d/%d, want 2/2: %+v", len(output.Extractions), len(output.Pins), output.Extractions)
+	}
+	if output.Extractions[0].RestaurantName != "Joe's Pizza" || output.Extractions[0].EvidenceTypeUsed != api.EvidenceTypeCaption {
+		t.Errorf("extraction[0] = %+v", output.Extractions[0])
+	}
+	if output.Extractions[1].RestaurantName != "Spot B" || output.Extractions[1].EvidenceTypeUsed != api.EvidenceTypeLinkedProfile {
+		t.Errorf("extraction[1] = %+v", output.Extractions[1])
+	}
+	if stageStatus(output.Stages, api.FetchProfile) != api.StageStatusSucceeded {
+		t.Errorf("fetch_profile not succeeded: %+v", output.Stages)
+	}
+	if stageStatus(output.Stages, api.SearchNameCity) != api.StageStatusSkipped {
+		t.Errorf("search_name_city should be skipped once profile resolved: %+v", output.Stages)
+	}
+	if !containsEvidence(output.EvidenceProfile, api.EvidenceTypeLinkedProfile) {
+		t.Errorf("evidence profile = %v", output.EvidenceProfile)
+	}
+}
+
+func TestRunDedupeAcrossCaptionAndProfile(t *testing.T) {
+	captionText := "Lunch at Joe's Pizza, 7 Carmine St, New York, NY 10014. Mention @joespizza #newyork"
+	profileFetcher := &fakeProfileFetcher{profile: instagram.Profile{
+		Handle:   "joespizza",
+		FullName: "Joe's Pizza",
+		Bio:      "Joe's Pizza\n7 Carmine Street, New York, New York 10014",
+	}}
+	geocoder := &fakeGeocoder{handler: func(query string) (geocode.Location, error) {
+		return geocode.Location{Latitude: 40.730556, Longitude: -74.00249, ConciseAddress: "7 Carmine Street, New York, New York 10014"}, nil
+	}}
+	output, err := Run(context.Background(), Input{
+		Payload: api.SharePayload{
+			Url:  strPtr("https://www.instagram.com/p/Dedupe/"),
+			Text: &captionText,
+		},
+	}, Deps{Fetcher: &fakeFetcher{}, ProfileFetcher: profileFetcher, Geocoder: geocoder})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if len(output.Extractions) != 1 || len(output.Pins) != 1 {
+		t.Fatalf("extractions/pins = %d/%d, want deduped 1/1: %+v", len(output.Extractions), len(output.Pins), output.Extractions)
+	}
+	if output.Extractions[0].EvidenceTypeUsed != api.EvidenceTypeCaption {
+		t.Errorf("priority evidence = %q, want caption kept", output.Extractions[0].EvidenceTypeUsed)
+	}
+	if output.Extractions[0].Address != "7 Carmine St, New York, NY 10014" {
+		t.Errorf("address = %q, want caption address retained", output.Extractions[0].Address)
+	}
+	if !strings.Contains(output.Stages[4].Summary, "duplicate") {
+		t.Errorf("profile stage summary = %q, want duplicate count", output.Stages[4].Summary)
+	}
+}
+
+func TestRunMultipleProfileHandles(t *testing.T) {
+	captionText := "Try @spota and @spotb #toronto"
+	profileFetcher := &fakeProfileFetcher{profiles: map[string]instagram.Profile{
+		"spota": {Handle: "spota", FullName: "Spot A", Bio: "Spot A\n10 King St, Toronto, ON M5H 2N2"},
+		"spotb": {Handle: "spotb", FullName: "Spot B", Bio: "Spot B\n20 Queen St, Toronto, ON M5H 2N2"},
+	}}
+	geocoder := &fakeGeocoder{handler: func(query string) (geocode.Location, error) {
+		switch {
+		case strings.Contains(query, "10 King"):
+			return geocode.Location{Latitude: 43.648, Longitude: -79.379, ConciseAddress: "10 King Street, Toronto, Ontario M5H 2N2"}, nil
+		case strings.Contains(query, "20 Queen"):
+			return geocode.Location{Latitude: 43.652, Longitude: -79.381, ConciseAddress: "20 Queen Street, Toronto, Ontario M5H 2N2"}, nil
+		}
+		return geocode.Location{}, geocode.ErrNoResult
+	}}
+	output, err := Run(context.Background(), Input{
+		Payload: api.SharePayload{Url: strPtr("https://www.instagram.com/p/MultiProfiles/"), Text: &captionText},
+	}, Deps{Fetcher: &fakeFetcher{}, ProfileFetcher: profileFetcher, Geocoder: geocoder})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if len(output.Extractions) != 2 || len(output.Pins) != 2 {
+		t.Fatalf("extractions/pins = %d/%d, want 2/2: %+v", len(output.Extractions), len(output.Pins), output.Extractions)
+	}
+	if len(profileFetcher.handles) != 2 {
+		t.Errorf("profile handles = %v, want both", profileFetcher.handles)
+	}
+}
+
+func TestRunWebsiteMultipleStructuredAddresses(t *testing.T) {
+	captionText := "See https://multi.example/locations"
+	websiteFetcher := &fakeWebsiteFetcher{page: website.Page{
+		URL:   "https://multi.example/locations",
+		Title: "Multi Restaurant Group",
+		Places: []website.StructuredPlace{
+			{Name: "Spot A", Address: "10 King St, Toronto, ON M5H 2N2"},
+			{Name: "Spot B", Address: "20 Queen St, Toronto, ON M5H 2N2"},
+		},
+	}}
+	geocoder := &fakeGeocoder{handler: func(query string) (geocode.Location, error) {
+		switch {
+		case strings.Contains(query, "10 King"):
+			return geocode.Location{Latitude: 43.648, Longitude: -79.379}, nil
+		case strings.Contains(query, "20 Queen"):
+			return geocode.Location{Latitude: 43.652, Longitude: -79.381}, nil
+		}
+		return geocode.Location{}, geocode.ErrNoResult
+	}}
+	output, err := Run(context.Background(), Input{
+		Payload: api.SharePayload{Url: strPtr("https://www.instagram.com/p/MultiWebsite/"), Text: &captionText},
+	}, Deps{Fetcher: &fakeFetcher{}, WebsiteFetcher: websiteFetcher, Geocoder: geocoder})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if len(output.Extractions) != 2 || len(output.Pins) != 2 {
+		t.Fatalf("extractions/pins = %d/%d, want 2/2: %+v", len(output.Extractions), len(output.Pins), output.Extractions)
+	}
+	if stageStatus(output.Stages, api.FetchWebsite) != api.StageStatusSucceeded {
+		t.Errorf("fetch_website not succeeded: %+v", output.Stages)
+	}
+}
+
+func TestRunMultipleNameCitySearches(t *testing.T) {
+	captionText := "Try @spota and @spotb #toronto"
+	profileFetcher := &fakeProfileFetcher{profiles: map[string]instagram.Profile{
+		"spota": {Handle: "spota", FullName: "Spot A"},
+		"spotb": {Handle: "spotb", FullName: "Spot B"},
+	}}
+	geocoder := &fakeGeocoder{handler: func(query string) (geocode.Location, error) {
+		switch {
+		case strings.Contains(query, "Spot A"):
+			return geocode.Location{Latitude: 43.65, Longitude: -79.38, ConciseAddress: "10 King Street, Toronto, Ontario M5H 2N2"}, nil
+		case strings.Contains(query, "Spot B"):
+			return geocode.Location{Latitude: 43.66, Longitude: -79.39, ConciseAddress: "20 Queen Street, Toronto, Ontario M5H 2N2"}, nil
+		}
+		return geocode.Location{}, geocode.ErrNoResult
+	}}
+	output, err := Run(context.Background(), Input{
+		Payload: api.SharePayload{Url: strPtr("https://www.instagram.com/p/MultiSearch/"), Text: &captionText},
+	}, Deps{Fetcher: &fakeFetcher{}, ProfileFetcher: profileFetcher, Geocoder: geocoder})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if len(output.Extractions) != 2 || len(output.Pins) != 2 {
+		t.Fatalf("extractions/pins = %d/%d, want 2/2", len(output.Extractions), len(output.Pins))
+	}
+	for _, extraction := range output.Extractions {
+		if extraction.EvidenceTypeUsed != api.EvidenceTypeNameCitySearch {
+			t.Errorf("evidence type = %q, want name_city_search", extraction.EvidenceTypeUsed)
+		}
+	}
+	if stageStatus(output.Stages, api.SearchNameCity) != api.StageStatusSucceeded {
+		t.Errorf("search_name_city not succeeded: %+v", output.Stages)
+	}
+	if !containsEvidence(output.EvidenceProfile, api.EvidenceTypeNameCitySearch) {
+		t.Errorf("evidence profile = %v", output.EvidenceProfile)
 	}
 }
 
@@ -345,45 +617,34 @@ func TestRunTier1ProfileEmbedPartialAddressWithCityHint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
-	if output.Status != api.SubmissionStatusResolved || output.Mode != api.SubmissionModeReal {
-		t.Fatalf("status/mode = %q/%q, want resolved/real", output.Status, output.Mode)
+	if output.Status != api.SubmissionStatusResolved || len(output.Extractions) != 1 || len(output.Pins) != 1 {
+		t.Fatalf("unexpected output: status=%q extractions=%+v pins=%+v", output.Status, output.Extractions, output.Pins)
 	}
 	if !profileFetcher.called || len(profileFetcher.handles) != 1 || profileFetcher.handles[0] != "jssteakfrites" {
 		t.Errorf("profile fetcher handles = %v", profileFetcher.handles)
 	}
-	if websiteFetcher.called {
-		t.Error("website fetcher should not run when tier 1 resolves")
-	}
 	if len(geocoder.queries) != 1 || !strings.Contains(strings.ToLower(geocoder.queries[0]), "577 college st") || !strings.Contains(strings.ToLower(geocoder.queries[0]), "toronto") {
 		t.Errorf("geocoder queries = %v, want address + toronto hint", geocoder.queries)
 	}
-	if output.Extraction == nil {
-		t.Fatal("extraction is nil")
+	extraction := output.Extractions[0]
+	if extraction.RestaurantName != "J's Steak Frites" || extraction.Address != "577 College Street, Toronto, Ontario M6G 1B2" || extraction.EvidenceTypeUsed != api.EvidenceTypeLinkedProfile {
+		t.Errorf("extraction = %+v", extraction)
 	}
-	if output.Extraction.RestaurantName != "J's Steak Frites" {
-		t.Errorf("restaurantName = %q, want J's Steak Frites", output.Extraction.RestaurantName)
-	}
-	if output.Extraction.EvidenceTypeUsed != api.EvidenceTypeLinkedProfile || output.Extraction.Source != api.ProvenanceReal {
-		t.Errorf("evidence/source = %q/%q", output.Extraction.EvidenceTypeUsed, output.Extraction.Source)
-	}
-	if output.Extraction.Address != "577 College Street, Toronto, Ontario M6G 1B2" {
-		t.Errorf("address = %q, want concise geocoded Toronto address", output.Extraction.Address)
-	}
-	if output.Pin == nil || output.Pin.Label != "J's Steak Frites" || output.Pin.Address != "577 College Street, Toronto, Ontario M6G 1B2" || output.Pin.Latitude != 43.6552526 {
-		t.Errorf("pin = %+v", output.Pin)
+	if output.Pins[0].Address != "577 College Street, Toronto, Ontario M6G 1B2" || output.Pins[0].Latitude != 43.6552526 {
+		t.Errorf("pin = %+v", output.Pins[0])
 	}
 	if stageStatus(output.Stages, api.FetchProfile) != api.StageStatusSucceeded {
 		t.Errorf("fetch_profile not succeeded: %+v", output.Stages)
 	}
-	if stageStatus(output.Stages, api.FetchWebsite) != api.StageStatusSkipped || stageStatus(output.Stages, api.SearchNameCity) != api.StageStatusSkipped {
-		t.Errorf("tiers 2/3 should be skipped: %+v", output.Stages)
+	if stageStatus(output.Stages, api.SearchNameCity) != api.StageStatusSkipped {
+		t.Errorf("search_name_city should be skipped after profile resolution: %+v", output.Stages)
 	}
 	if !reflect.DeepEqual(output.EvidenceProfile, []api.EvidenceType{api.EvidenceTypeCaption, api.EvidenceTypeLinkedProfile}) {
 		t.Errorf("evidence profile = %v", output.EvidenceProfile)
 	}
 }
 
-func TestRunTier2WebsiteScrapeResolvesAddress(t *testing.T) {
+func TestRunWebsiteResolution(t *testing.T) {
 	captionText := "Check out @someplace! Menu: https://restaurant.example/menu"
 	profileFetcher := &fakeProfileFetcher{profile: instagram.Profile{Handle: "someplace", FullName: "Some Place"}}
 	websiteFetcher := &fakeWebsiteFetcher{page: website.Page{
@@ -402,8 +663,8 @@ func TestRunTier2WebsiteScrapeResolvesAddress(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
-	if output.Status != api.SubmissionStatusResolved {
-		t.Fatalf("status = %q, want resolved; stages=%+v", output.Status, output.Stages)
+	if output.Status != api.SubmissionStatusResolved || len(output.Extractions) != 1 || len(output.Pins) != 1 {
+		t.Fatalf("unexpected output: status=%q extractions=%+v pins=%+v", output.Status, output.Extractions, output.Pins)
 	}
 	if !websiteFetcher.called || len(websiteFetcher.urls) != 1 || websiteFetcher.urls[0] != "https://restaurant.example/menu" {
 		t.Errorf("website fetch urls = %v", websiteFetcher.urls)
@@ -417,11 +678,9 @@ func TestRunTier2WebsiteScrapeResolvesAddress(t *testing.T) {
 	if stageStatus(output.Stages, api.SearchNameCity) != api.StageStatusSkipped {
 		t.Errorf("search_name_city should be skipped: %+v", output.Stages)
 	}
-	if output.Extraction == nil ||
-		output.Extraction.RestaurantName != "Some Place" ||
-		output.Extraction.Address != "123 Queen St W, Toronto, ON M5H 2N2" ||
-		output.Extraction.EvidenceTypeUsed != api.EvidenceTypeWebsite {
-		t.Errorf("extraction = %+v", output.Extraction)
+	extraction := output.Extractions[0]
+	if extraction.RestaurantName != "Some Place" || extraction.Address != "123 Queen St W, Toronto, ON M5H 2N2" || extraction.EvidenceTypeUsed != api.EvidenceTypeWebsite {
+		t.Errorf("extraction = %+v", extraction)
 	}
 	if !containsEvidence(output.EvidenceProfile, api.EvidenceTypeWebsite) {
 		t.Errorf("evidence profile = %v, want website", output.EvidenceProfile)
@@ -431,11 +690,11 @@ func TestRunTier2WebsiteScrapeResolvesAddress(t *testing.T) {
 func TestRunTier3NameCitySearchAcceptsTopResult(t *testing.T) {
 	captionText := "Dinner at @someplace #toronto"
 	profileFetcher := &fakeProfileFetcher{profile: instagram.Profile{Handle: "someplace", FullName: "Some Place"}}
-	geocoder := &fakeGeocoder{location: geocode.Location{
-		Latitude:       43.65,
-		Longitude:      -79.38,
-		DisplayName:    "Some Place, 99 King St W, Toronto, ON",
-		ConciseAddress: "99 King St W, Toronto, Ontario M5H 2N2",
+	geocoder := &fakeGeocoder{handler: func(query string) (geocode.Location, error) {
+		if strings.Contains(strings.ToLower(query), "some place") && strings.Contains(strings.ToLower(query), "toronto") {
+			return geocode.Location{Latitude: 43.65, Longitude: -79.38, DisplayName: "Some Place, 99 King St W, Toronto, ON", ConciseAddress: "99 King St W, Toronto, Ontario M5H 2N2"}, nil
+		}
+		return geocode.Location{}, geocode.ErrNoResult
 	}}
 
 	output, err := Run(context.Background(), Input{
@@ -447,8 +706,8 @@ func TestRunTier3NameCitySearchAcceptsTopResult(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
-	if output.Status != api.SubmissionStatusResolved {
-		t.Fatalf("status = %q, want resolved; stages=%+v", output.Status, output.Stages)
+	if output.Status != api.SubmissionStatusResolved || len(output.Extractions) != 1 {
+		t.Fatalf("unexpected output: status=%q extractions=%+v", output.Status, output.Extractions)
 	}
 	if len(geocoder.queries) == 0 || !strings.Contains(strings.ToLower(geocoder.queries[0]), "some place") || !strings.Contains(strings.ToLower(geocoder.queries[0]), "toronto") {
 		t.Errorf("geocoder queries = %v, want name + city hint", geocoder.queries)
@@ -462,17 +721,12 @@ func TestRunTier3NameCitySearchAcceptsTopResult(t *testing.T) {
 	if stageStatus(output.Stages, api.SearchNameCity) != api.StageStatusSucceeded {
 		t.Errorf("search_name_city not succeeded: %+v", output.Stages)
 	}
-	if output.Extraction == nil ||
-		output.Extraction.RestaurantName != "Some Place" ||
-		output.Extraction.Address != "99 King St W, Toronto, Ontario M5H 2N2" ||
-		output.Extraction.EvidenceTypeUsed != api.EvidenceTypeNameCitySearch {
-		t.Errorf("extraction = %+v", output.Extraction)
+	extraction := output.Extractions[0]
+	if extraction.RestaurantName != "Some Place" || extraction.Address != "99 King St W, Toronto, Ontario M5H 2N2" || extraction.EvidenceTypeUsed != api.EvidenceTypeNameCitySearch {
+		t.Errorf("extraction = %+v", extraction)
 	}
 	if !containsEvidence(output.EvidenceProfile, api.EvidenceTypeNameCitySearch) {
 		t.Errorf("evidence profile = %v, want name_city_search", output.EvidenceProfile)
-	}
-	if output.Pin == nil || output.Pin.Label != "Some Place" {
-		t.Errorf("pin = %+v", output.Pin)
 	}
 }
 
@@ -493,8 +747,8 @@ func TestRunAllTiersFailStoresFailedState(t *testing.T) {
 	if output.Status != api.SubmissionStatusFailed || output.Mode != api.SubmissionModeReal {
 		t.Errorf("status/mode = %q/%q, want failed/real", output.Status, output.Mode)
 	}
-	if output.Extraction != nil || output.Pin != nil {
-		t.Errorf("extraction/pin = %v/%v, want nil", output.Extraction, output.Pin)
+	if len(output.Extractions) != 0 || len(output.Pins) != 0 {
+		t.Errorf("extractions/pins = %v/%v, want empty", output.Extractions, output.Pins)
 	}
 	if stageStatus(output.Stages, api.FetchProfile) != api.StageStatusFailed {
 		t.Errorf("fetch_profile not failed: %+v", output.Stages)

@@ -135,8 +135,8 @@ export interface components {
             evidenceProfile: components["schemas"]["EvidenceType"][];
             evidenceItems: components["schemas"]["EvidenceItem"][];
             media: components["schemas"]["FixtureMedia"][];
-            expectedExtraction: components["schemas"]["ExtractionResult"];
-            expectedPin: components["schemas"]["MapPin"];
+            expectedExtractions: components["schemas"]["ExtractionResult"][];
+            expectedPins: components["schemas"]["MapPin"][];
         };
         FixtureList: {
             fixtures: components["schemas"]["Fixture"][];
@@ -172,8 +172,8 @@ export interface components {
             status: components["schemas"]["SubmissionStatus"];
             mode: components["schemas"]["SubmissionMode"];
             stages: components["schemas"]["PipelineStage"][];
-            extraction?: components["schemas"]["ExtractionResult"];
-            pin?: components["schemas"]["MapPin"];
+            extractions: components["schemas"]["ExtractionResult"][];
+            pins: components["schemas"]["MapPin"][];
         };
         SubmissionList: {
             submissions: components["schemas"]["Submission"][];

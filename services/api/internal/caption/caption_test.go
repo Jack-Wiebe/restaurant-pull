@@ -224,3 +224,33 @@ func TestExtractNameFromText(t *testing.T) {
 		t.Errorf("ExtractNameFromText() = %q, want empty", got)
 	}
 }
+
+func TestExtractAllMultipleRestaurants(t *testing.T) {
+	caption := "Lunch at Joe's Pizza, 7 Carmine St, New York, NY 10014, then Via Carota, 51 Grove St, New York, NY 10014 for dinner."
+	got := ExtractAll(caption)
+	if len(got) != 2 {
+		t.Fatalf("ExtractAll() len = %d, want 2: %+v", len(got), got)
+	}
+	if got[0].RestaurantName != "Joe's Pizza" || got[0].Address != "7 Carmine St, New York, NY 10014" {
+		t.Errorf("result[0] = %+v", got[0])
+	}
+	if got[1].RestaurantName != "Via Carota" || got[1].Address != "51 Grove St, New York, NY 10014" {
+		t.Errorf("result[1] = %+v", got[1])
+	}
+
+	newlineCaption := "📍 Joe's Pizza\n7 Carmine St, New York, NY 10014\n📍 Via Carota\n51 Grove St, New York, NY 10014"
+	got = ExtractAll(newlineCaption)
+	if len(got) != 2 || got[0].RestaurantName != "Joe's Pizza" || got[1].RestaurantName != "Via Carota" {
+		t.Errorf("ExtractAll(newline) = %+v", got)
+	}
+
+	// Extract keeps first-result behavior.
+	first, err := Extract(caption)
+	if err != nil || first.RestaurantName != "Joe's Pizza" {
+		t.Errorf("Extract() = %+v, %v", first, err)
+	}
+
+	if got := ExtractAll("no addresses here"); len(got) != 0 {
+		t.Errorf("ExtractAll(no address) = %+v, want none", got)
+	}
+}

@@ -1,0 +1,52 @@
+{
+  "id": "multi-caption-address",
+  "title": "Two restaurants in one caption",
+  "description": "The caption lists two restaurants with full US addresses; both should be extracted and mapped.",
+  "payload": {
+    "url": "https://www.instagram.com/p/fixture-multi-caption-address/",
+    "text": "Lunch at Joe's Pizza, 7 Carmine St, New York, NY 10014, then Via Carota, 51 Grove St, New York, NY 10014 for dinner."
+  },
+  "payloadTypes": [
+    "url",
+    "text"
+  ],
+  "evidenceProfile": [
+    "caption"
+  ],
+  "evidenceItems": [
+    {
+      "type": "caption",
+      "summary": "Caption contains two restaurant names and full street addresses.",
+      "text": "Lunch at Joe's Pizza, 7 Carmine St, New York, NY 10014, then Via Carota, 51 Grove St, New York, NY 10014 for dinner."
+    }
+  ],
+  "media": [],
+  "expectedExtractions": [
+    {
+      "restaurantName": "Joe's Pizza",
+      "address": "7 Carmine St, New York, NY 10014",
+      "evidenceTypeUsed": "caption",
+      "source": "mock"
+    },
+    {
+      "restaurantName": "Via Carota",
+      "address": "51 Grove St, New York, NY 10014",
+      "evidenceTypeUsed": "caption",
+      "source": "mock"
+    }
+  ],
+  "expectedPins": [
+    {
+      "label": "Joe's Pizza",
+      "address": "7 Carmine St, New York, NY 10014",
+      "latitude": 40.730556,
+      "longitude": -74.00249
+    },
+    {
+      "label": "Via Carota",
+      "address": "51 Grove St, New York, NY 10014",
+      "latitude": 40.73163,
+      "longitude": -74.00474
+    }
+  ]
+}

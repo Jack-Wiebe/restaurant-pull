@@ -160,8 +160,8 @@ func (s *Server) createFixtureSubmission(body *api.CreateSubmissionRequest) api.
 		Status:          result.Status,
 		Mode:            result.Mode,
 		Stages:          result.Stages,
-		Extraction:      result.Extraction,
-		Pin:             result.Pin,
+		Extractions:     nonNilExtractions(result.Extractions),
+		Pins:            nonNilPins(result.Pins),
 	}
 	return s.persistSubmission(submission)
 }
@@ -201,8 +201,8 @@ func (s *Server) createRealSubmission(ctx context.Context, body *api.CreateSubmi
 		Status:          output.Status,
 		Mode:            output.Mode,
 		Stages:          output.Stages,
-		Extraction:      output.Extraction,
-		Pin:             output.Pin,
+		Extractions:     nonNilExtractions(output.Extractions),
+		Pins:            nonNilPins(output.Pins),
 	}
 	return s.persistSubmission(submission)
 }
@@ -225,6 +225,20 @@ func (s *Server) GetSubmission(_ context.Context, request api.GetSubmissionReque
 		}, nil
 	}
 	return api.GetSubmission200JSONResponse(submission), nil
+}
+
+func nonNilExtractions(items []api.ExtractionResult) []api.ExtractionResult {
+	if items == nil {
+		return []api.ExtractionResult{}
+	}
+	return items
+}
+
+func nonNilPins(items []api.MapPin) []api.MapPin {
+	if items == nil {
+		return []api.MapPin{}
+	}
+	return items
 }
 
 func createBadRequest(code, message string) api.CreateSubmissionResponseObject {

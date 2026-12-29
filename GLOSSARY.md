@@ -49,3 +49,6 @@ When installing this pack into a project that already has a `GLOSSARY.md`, do no
 - **City hint** — city or locality token derived from caption text, hashtags, or profile text (for example `#torontofoodies` → `toronto`) used to disambiguate partial street addresses and name/city searches.
 - **Website scrape** — safely fetching external website links found in the profile bio/header or post caption and parsing visible text/JSON-LD for restaurant name and address clues.
 - **Name/city search** — tier 3 fallback querying free OpenStreetMap/Nominatim by restaurant name or handle plus city hints; accepts the top result when a name candidate exists.
+- **Multi-restaurant submission** — one share whose evidence resolves to more than one restaurant, producing multiple `extractions` and `pins`.
+- **Aggregated extraction results** — combined list of extractions/pins collected across all applicable resolution tiers for a submission.
+- **Duplicate suppression / dedupe key** — normalized street-address or normalized name+city matching that collapses repeated restaurant instances across tiers while preserving distinct branches.

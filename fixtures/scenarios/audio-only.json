@@ -12,8 +12,13 @@
       }
     ]
   },
-  "payloadTypes": ["url", "audio"],
-  "evidenceProfile": ["audio"],
+  "payloadTypes": [
+    "url",
+    "audio"
+  ],
+  "evidenceProfile": [
+    "audio"
+  ],
   "evidenceItems": [
     {
       "type": "audio",
@@ -30,16 +35,20 @@
       "label": "Fixture audio clip"
     }
   ],
-  "expectedExtraction": {
-    "restaurantName": "Prince Street Pizza",
-    "address": "27 Prince St, New York, NY 10012",
-    "evidenceTypeUsed": "audio",
-    "source": "mock"
-  },
-  "expectedPin": {
-    "label": "Prince Street Pizza",
-    "address": "27 Prince St, New York, NY 10012",
-    "latitude": 40.7233,
-    "longitude": -73.9947
-  }
+  "expectedExtractions": [
+    {
+      "restaurantName": "Prince Street Pizza",
+      "address": "27 Prince St, New York, NY 10012",
+      "evidenceTypeUsed": "audio",
+      "source": "mock"
+    }
+  ],
+  "expectedPins": [
+    {
+      "label": "Prince Street Pizza",
+      "address": "27 Prince St, New York, NY 10012",
+      "latitude": 40.7233,
+      "longitude": -73.9947
+    }
+  ]
 }

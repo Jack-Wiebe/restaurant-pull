@@ -46,18 +46,18 @@ func TestRunProducesMockStagesAndExpectedResult(t *testing.T) {
 		},
 		PayloadTypes:    []api.PayloadType{api.PayloadTypeUrl, api.PayloadTypeText},
 		EvidenceProfile: []api.EvidenceType{api.EvidenceTypeCaption},
-		ExpectedExtraction: api.ExtractionResult{
+		ExpectedExtractions: []api.ExtractionResult{{
 			RestaurantName:   "Joe's Pizza",
 			Address:          "7 Carmine St, New York, NY 10014",
 			EvidenceTypeUsed: api.EvidenceTypeCaption,
 			Source:           api.ProvenanceMock,
-		},
-		ExpectedPin: api.MapPin{
+		}},
+		ExpectedPins: []api.MapPin{{
 			Label:     "Joe's Pizza",
 			Address:   "7 Carmine St, New York, NY 10014",
 			Latitude:  40.730556,
 			Longitude: -74.00249,
-		},
+		}},
 	}
 
 	result := Run(fx, fx.Payload, nil)
@@ -68,11 +68,11 @@ func TestRunProducesMockStagesAndExpectedResult(t *testing.T) {
 	if result.Mode != api.SubmissionModeMock {
 		t.Errorf("Mode = %q, want mock", result.Mode)
 	}
-	if result.Extraction == nil || !reflect.DeepEqual(*result.Extraction, fx.ExpectedExtraction) {
-		t.Errorf("Extraction = %+v, want %+v", result.Extraction, fx.ExpectedExtraction)
+	if !reflect.DeepEqual(result.Extractions, fx.ExpectedExtractions) {
+		t.Errorf("Extractions = %+v, want %+v", result.Extractions, fx.ExpectedExtractions)
 	}
-	if result.Pin == nil || *result.Pin != fx.ExpectedPin {
-		t.Errorf("Pin = %+v, want %+v", result.Pin, fx.ExpectedPin)
+	if !reflect.DeepEqual(result.Pins, fx.ExpectedPins) {
+		t.Errorf("Pins = %+v, want %+v", result.Pins, fx.ExpectedPins)
 	}
 	if !reflect.DeepEqual(result.PayloadTypes, fx.PayloadTypes) {
 		t.Errorf("PayloadTypes = %v, want %v", result.PayloadTypes, fx.PayloadTypes)
@@ -108,14 +108,40 @@ func TestRunProducesMockStagesAndExpectedResult(t *testing.T) {
 	}
 }
 
+func TestRunSupportsMultipleMockResults(t *testing.T) {
+	fx := api.Fixture{
+		Id:              "multi",
+		Payload:         api.SharePayload{Text: strPtr("Two addresses")},
+		PayloadTypes:    []api.PayloadType{api.PayloadTypeText},
+		EvidenceProfile: []api.EvidenceType{api.EvidenceTypeCaption},
+		ExpectedExtractions: []api.ExtractionResult{
+			{RestaurantName: "A", Address: "1 A St", EvidenceTypeUsed: api.EvidenceTypeCaption, Source: api.ProvenanceMock},
+			{RestaurantName: "B", Address: "2 B St", EvidenceTypeUsed: api.EvidenceTypeCaption, Source: api.ProvenanceMock},
+		},
+		ExpectedPins: []api.MapPin{
+			{Label: "A", Address: "1 A St", Latitude: 40, Longitude: -74},
+			{Label: "B", Address: "2 B St", Latitude: 41, Longitude: -75},
+		},
+	}
+	result := Run(fx, fx.Payload, nil)
+	if len(result.Extractions) != 2 || len(result.Pins) != 2 {
+		t.Fatalf("results = %+v / %+v, want 2 each", result.Extractions, result.Pins)
+	}
+}
+
 func TestRunUsesEvidenceProfileOverride(t *testing.T) {
 	fx := api.Fixture{
-		Id:                 "linked-profile",
-		Payload:            api.SharePayload{Url: strPtr("https://www.instagram.com/p/demo/")},
-		PayloadTypes:       []api.PayloadType{api.PayloadTypeUrl},
-		EvidenceProfile:    []api.EvidenceType{api.EvidenceTypeLinkedProfile},
-		ExpectedExtraction: api.ExtractionResult{RestaurantName: "Via Carota", Address: "51 Grove St", EvidenceTypeUsed: api.EvidenceTypeLinkedProfile, Source: api.ProvenanceMock},
-		ExpectedPin:        api.MapPin{Label: "Via Carota", Address: "51 Grove St", Latitude: 40.73, Longitude: -74.0},
+		Id:              "linked-profile",
+		Payload:         api.SharePayload{Url: strPtr("https://www.instagram.com/p/demo/")},
+		PayloadTypes:    []api.PayloadType{api.PayloadTypeUrl},
+		EvidenceProfile: []api.EvidenceType{api.EvidenceTypeLinkedProfile},
+		ExpectedExtractions: []api.ExtractionResult{{
+			RestaurantName:   "Via Carota",
+			Address:          "51 Grove St",
+			EvidenceTypeUsed: api.EvidenceTypeLinkedProfile,
+			Source:           api.ProvenanceMock,
+		}},
+		ExpectedPins: []api.MapPin{{Label: "Via Carota", Address: "51 Grove St", Latitude: 40.73, Longitude: -74.0}},
 	}
 	override := []api.EvidenceType{api.EvidenceTypeCaption, api.EvidenceTypeLinkedProfile}
 

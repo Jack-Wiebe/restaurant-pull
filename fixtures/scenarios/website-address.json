@@ -6,8 +6,14 @@
     "url": "https://www.instagram.com/p/fixture-website-address/",
     "text": "Bookmarking this spot: https://example.com/restaurants/lilia"
   },
-  "payloadTypes": ["url", "text"],
-  "evidenceProfile": ["caption", "website"],
+  "payloadTypes": [
+    "url",
+    "text"
+  ],
+  "evidenceProfile": [
+    "caption",
+    "website"
+  ],
   "evidenceItems": [
     {
       "type": "caption",
@@ -22,16 +28,20 @@
     }
   ],
   "media": [],
-  "expectedExtraction": {
-    "restaurantName": "Lilia",
-    "address": "567 Union Ave, Brooklyn, NY 11211",
-    "evidenceTypeUsed": "website",
-    "source": "mock"
-  },
-  "expectedPin": {
-    "label": "Lilia",
-    "address": "567 Union Ave, Brooklyn, NY 11211",
-    "latitude": 40.7148,
-    "longitude": -73.9518
-  }
+  "expectedExtractions": [
+    {
+      "restaurantName": "Lilia",
+      "address": "567 Union Ave, Brooklyn, NY 11211",
+      "evidenceTypeUsed": "website",
+      "source": "mock"
+    }
+  ],
+  "expectedPins": [
+    {
+      "label": "Lilia",
+      "address": "567 Union Ave, Brooklyn, NY 11211",
+      "latitude": 40.7148,
+      "longitude": -73.9518
+    }
+  ]
 }

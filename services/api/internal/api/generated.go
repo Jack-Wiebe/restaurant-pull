@@ -254,13 +254,13 @@ type ExtractionResult struct {
 
 // Fixture defines model for Fixture.
 type Fixture struct {
-	Description        string           `json:"description"`
-	EvidenceItems      []EvidenceItem   `json:"evidenceItems"`
-	EvidenceProfile    []EvidenceType   `json:"evidenceProfile"`
-	ExpectedExtraction ExtractionResult `json:"expectedExtraction"`
-	ExpectedPin        MapPin           `json:"expectedPin"`
-	Id                 string           `json:"id"`
-	Media              []FixtureMedia   `json:"media"`
+	Description         string             `json:"description"`
+	EvidenceItems       []EvidenceItem     `json:"evidenceItems"`
+	EvidenceProfile     []EvidenceType     `json:"evidenceProfile"`
+	ExpectedExtractions []ExtractionResult `json:"expectedExtractions"`
+	ExpectedPins        []MapPin           `json:"expectedPins"`
+	Id                  string             `json:"id"`
+	Media               []FixtureMedia     `json:"media"`
 
 	// Payload At least one of url, text, or media must be supplied.
 	Payload      SharePayload  `json:"payload"`
@@ -336,14 +336,14 @@ type StageStatus string
 type Submission struct {
 	CreatedAt       time.Time          `json:"createdAt"`
 	EvidenceProfile []EvidenceType     `json:"evidenceProfile"`
-	Extraction      *ExtractionResult  `json:"extraction,omitempty"`
+	Extractions     []ExtractionResult `json:"extractions"`
 	Id              openapi_types.UUID `json:"id"`
 	Mode            SubmissionMode     `json:"mode"`
 
 	// Payload At least one of url, text, or media must be supplied.
 	Payload      SharePayload     `json:"payload"`
 	PayloadTypes []PayloadType    `json:"payloadTypes"`
-	Pin          *MapPin          `json:"pin,omitempty"`
+	Pins         []MapPin         `json:"pins"`
 	Stages       []PipelineStage  `json:"stages"`
 	Status       SubmissionStatus `json:"status"`
 }

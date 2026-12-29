@@ -296,8 +296,8 @@ components:
         - evidenceProfile
         - evidenceItems
         - media
-        - expectedExtraction
-        - expectedPin
+        - expectedExtractions
+        - expectedPins
       properties:
         id:
           type: string
@@ -325,10 +325,16 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/FixtureMedia"
-        expectedExtraction:
-          $ref: "#/components/schemas/ExtractionResult"
-        expectedPin:
-          $ref: "#/components/schemas/MapPin"
+        expectedExtractions:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/ExtractionResult"
+        expectedPins:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/MapPin"
     FixtureList:
       type: object
       additionalProperties: false
@@ -408,6 +414,8 @@ components:
         - status
         - mode
         - stages
+        - extractions
+        - pins
       properties:
         id:
           type: string
@@ -434,10 +442,14 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/PipelineStage"
-        extraction:
-          $ref: "#/components/schemas/ExtractionResult"
-        pin:
-          $ref: "#/components/schemas/MapPin"
+        extractions:
+          type: array
+          items:
+            $ref: "#/components/schemas/ExtractionResult"
+        pins:
+          type: array
+          items:
+            $ref: "#/components/schemas/MapPin"
     SubmissionList:
       type: object
       additionalProperties: false

@@ -28,8 +28,8 @@ type Result struct {
 	EvidenceProfile []api.EvidenceType
 	Status          api.SubmissionStatus
 	Stages          []api.PipelineStage
-	Extraction      *api.ExtractionResult
-	Pin             *api.MapPin
+	Extractions     []api.ExtractionResult
+	Pins            []api.MapPin
 	Mode            api.SubmissionMode
 }
 
@@ -126,9 +126,12 @@ func Run(fx api.Fixture, payload api.SharePayload, evidenceOverride *[]api.Evide
 		profile = *evidenceOverride
 	}
 
-	extraction := fx.ExpectedExtraction
-	extraction.Source = api.ProvenanceMock
-	pin := fx.ExpectedPin
+	extractions := make([]api.ExtractionResult, len(fx.ExpectedExtractions))
+	for i, expected := range fx.ExpectedExtractions {
+		expected.Source = api.ProvenanceMock
+		extractions[i] = expected
+	}
+	pins := append([]api.MapPin{}, fx.ExpectedPins...)
 	profileSummary := joinEvidence(profile)
 
 	stages := []api.PipelineStage{
@@ -148,25 +151,25 @@ func Run(fx api.Fixture, payload api.SharePayload, evidenceOverride *[]api.Evide
 			Name:    api.ExtractCandidate,
 			Status:  api.StageStatusSucceeded,
 			Source:  api.ProvenanceMock,
-			Summary: fmt.Sprintf("Mock extraction from %s: %s", extraction.EvidenceTypeUsed, extraction.RestaurantName),
+			Summary: fmt.Sprintf("Mock extraction: %d restaurant(s)", len(extractions)),
 		},
 		{
 			Name:    api.ResolveRestaurant,
 			Status:  api.StageStatusSucceeded,
 			Source:  api.ProvenanceMock,
-			Summary: "Mock resolution: " + extraction.Address,
+			Summary: fmt.Sprintf("Mock resolution: %d restaurant(s)", len(extractions)),
 		},
 		{
 			Name:    api.Geocode,
 			Status:  api.StageStatusSucceeded,
 			Source:  api.ProvenanceMock,
-			Summary: fmt.Sprintf("Mock coordinates for %s: %.6f, %.6f", pin.Label, pin.Latitude, pin.Longitude),
+			Summary: fmt.Sprintf("Mock coordinates: %d pin(s)", len(pins)),
 		},
 		{
 			Name:    api.CreatePin,
 			Status:  api.StageStatusSucceeded,
 			Source:  api.ProvenanceMock,
-			Summary: "Mock pin created: " + pin.Label,
+			Summary: fmt.Sprintf("Mock pins created: %d", len(pins)),
 		},
 	}
 
@@ -175,8 +178,8 @@ func Run(fx api.Fixture, payload api.SharePayload, evidenceOverride *[]api.Evide
 		EvidenceProfile: profile,
 		Status:          api.SubmissionStatusResolved,
 		Stages:          stages,
-		Extraction:      &extraction,
-		Pin:             &pin,
+		Extractions:     extractions,
+		Pins:            pins,
 		Mode:            api.SubmissionModeMock,
 	}
 }

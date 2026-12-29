@@ -6,8 +6,13 @@
     "url": "https://www.instagram.com/p/fixture-caption-address/",
     "text": "Lunch at Joe's Pizza, 7 Carmine St, New York, NY 10014 — best slice in the city."
   },
-  "payloadTypes": ["url", "text"],
-  "evidenceProfile": ["caption"],
+  "payloadTypes": [
+    "url",
+    "text"
+  ],
+  "evidenceProfile": [
+    "caption"
+  ],
   "evidenceItems": [
     {
       "type": "caption",
@@ -16,16 +21,20 @@
     }
   ],
   "media": [],
-  "expectedExtraction": {
-    "restaurantName": "Joe's Pizza",
-    "address": "7 Carmine St, New York, NY 10014",
-    "evidenceTypeUsed": "caption",
-    "source": "mock"
-  },
-  "expectedPin": {
-    "label": "Joe's Pizza",
-    "address": "7 Carmine St, New York, NY 10014",
-    "latitude": 40.730556,
-    "longitude": -74.00249
-  }
+  "expectedExtractions": [
+    {
+      "restaurantName": "Joe's Pizza",
+      "address": "7 Carmine St, New York, NY 10014",
+      "evidenceTypeUsed": "caption",
+      "source": "mock"
+    }
+  ],
+  "expectedPins": [
+    {
+      "label": "Joe's Pizza",
+      "address": "7 Carmine St, New York, NY 10014",
+      "latitude": 40.730556,
+      "longitude": -74.00249
+    }
+  ]
 }

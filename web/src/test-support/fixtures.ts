@@ -19,18 +19,22 @@ export function makeCaptionFixture(): Fixture {
       },
     ],
     media: [],
-    expectedExtraction: {
-      restaurantName: "Joe's Pizza",
-      address: "7 Carmine St, New York, NY 10014",
-      evidenceTypeUsed: "caption",
-      source: "mock",
-    },
-    expectedPin: {
-      label: "Joe's Pizza",
-      address: "7 Carmine St, New York, NY 10014",
-      latitude: 40.730556,
-      longitude: -74.00249,
-    },
+    expectedExtractions: [
+      {
+        restaurantName: "Joe's Pizza",
+        address: "7 Carmine St, New York, NY 10014",
+        evidenceTypeUsed: "caption",
+        source: "mock",
+      },
+    ],
+    expectedPins: [
+      {
+        label: "Joe's Pizza",
+        address: "7 Carmine St, New York, NY 10014",
+        latitude: 40.730556,
+        longitude: -74.00249,
+      },
+    ],
   };
 }
 
@@ -67,18 +71,74 @@ export function makeImageFixture(): Fixture {
         label: "Fixture storefront image",
       },
     ],
-    expectedExtraction: {
-      restaurantName: "Lucali",
-      address: "575 Henry St, Brooklyn, NY 11231",
-      evidenceTypeUsed: "image",
-      source: "mock",
+    expectedExtractions: [
+      {
+        restaurantName: "Lucali",
+        address: "575 Henry St, Brooklyn, NY 11231",
+        evidenceTypeUsed: "image",
+        source: "mock",
+      },
+    ],
+    expectedPins: [
+      {
+        label: "Lucali",
+        address: "575 Henry St, Brooklyn, NY 11231",
+        latitude: 40.6807,
+        longitude: -73.9978,
+      },
+    ],
+  };
+}
+
+export function makeMultiFixture(): Fixture {
+  const caption =
+    "Lunch at Joe's Pizza, 7 Carmine St, New York, NY 10014, then Via Carota, 51 Grove St, New York, NY 10014 for dinner.";
+  return {
+    id: "multi-caption-address",
+    title: "Two restaurants in one caption",
+    description: "The caption lists two restaurants with full US addresses.",
+    payload: {
+      url: "https://www.instagram.com/p/fixture-multi-caption-address/",
+      text: caption,
     },
-    expectedPin: {
-      label: "Lucali",
-      address: "575 Henry St, Brooklyn, NY 11231",
-      latitude: 40.6807,
-      longitude: -73.9978,
-    },
+    payloadTypes: ["url", "text"],
+    evidenceProfile: ["caption"],
+    evidenceItems: [
+      {
+        type: "caption",
+        summary: "Caption contains two restaurant names and full street addresses.",
+        text: caption,
+      },
+    ],
+    media: [],
+    expectedExtractions: [
+      {
+        restaurantName: "Joe's Pizza",
+        address: "7 Carmine St, New York, NY 10014",
+        evidenceTypeUsed: "caption",
+        source: "mock",
+      },
+      {
+        restaurantName: "Via Carota",
+        address: "51 Grove St, New York, NY 10014",
+        evidenceTypeUsed: "caption",
+        source: "mock",
+      },
+    ],
+    expectedPins: [
+      {
+        label: "Joe's Pizza",
+        address: "7 Carmine St, New York, NY 10014",
+        latitude: 40.730556,
+        longitude: -74.00249,
+      },
+      {
+        label: "Via Carota",
+        address: "51 Grove St, New York, NY 10014",
+        latitude: 40.73163,
+        longitude: -74.00474,
+      },
+    ],
   };
 }
 
@@ -102,8 +162,8 @@ export function makeSubmission(
       { name: "geocode", status: "succeeded", source: "mock", summary: "Mock coordinates" },
       { name: "create_pin", status: "succeeded", source: "mock", summary: "Mock pin created" },
     ],
-    extraction: fixture.expectedExtraction,
-    pin: fixture.expectedPin,
+    extractions: fixture.expectedExtractions,
+    pins: fixture.expectedPins,
     ...overrides,
   };
 }
@@ -126,25 +186,29 @@ export function makeRealSubmission(overrides: Partial<Submission> = {}): Submiss
       { name: "fetch_caption", status: "succeeded", source: "real", summary: "Fetched caption from Instagram embed" },
       { name: "classify_evidence", status: "succeeded", source: "real", summary: "Real evidence profile: caption" },
       { name: "extract_candidate", status: "succeeded", source: "real", summary: "Real caption-address extraction" },
-      { name: "fetch_profile", status: "skipped", source: "real", summary: "Not needed; caption address resolved" },
-      { name: "fetch_website", status: "skipped", source: "real", summary: "Not needed; caption address resolved" },
-      { name: "search_name_city", status: "skipped", source: "real", summary: "Not needed; caption address resolved" },
+      { name: "fetch_profile", status: "skipped", source: "real", summary: "No @handle or profile link in caption" },
+      { name: "fetch_website", status: "skipped", source: "real", summary: "No external website link found" },
+      { name: "search_name_city", status: "skipped", source: "real", summary: "No unresolved name candidates" },
       { name: "resolve_restaurant", status: "succeeded", source: "real", summary: "Resolved restaurant candidate" },
       { name: "geocode", status: "succeeded", source: "real", summary: "Geocoded via OpenStreetMap" },
       { name: "create_pin", status: "succeeded", source: "real", summary: "Pin created" },
     ],
-    extraction: {
-      restaurantName: "Joe's Pizza",
-      address: "7 Carmine St, New York, NY 10014",
-      evidenceTypeUsed: "caption",
-      source: "real",
-    },
-    pin: {
-      label: "Joe's Pizza",
-      address: "7 Carmine St, New York, NY 10014",
-      latitude: 40.730556,
-      longitude: -74.00249,
-    },
+    extractions: [
+      {
+        restaurantName: "Joe's Pizza",
+        address: "7 Carmine St, New York, NY 10014",
+        evidenceTypeUsed: "caption",
+        source: "real",
+      },
+    ],
+    pins: [
+      {
+        label: "Joe's Pizza",
+        address: "7 Carmine St, New York, NY 10014",
+        latitude: 40.730556,
+        longitude: -74.00249,
+      },
+    ],
     ...overrides,
   };
 }

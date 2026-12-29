@@ -19,8 +19,8 @@ func TestLoadBundlesAllEvidenceScenarios(t *testing.T) {
 	}
 
 	list := catalog.List()
-	if len(list) != 5 {
-		t.Fatalf("fixture count = %d, want 5", len(list))
+	if len(list) != 6 {
+		t.Fatalf("fixture count = %d, want 6", len(list))
 	}
 
 	wantIDs := []string{
@@ -28,6 +28,7 @@ func TestLoadBundlesAllEvidenceScenarios(t *testing.T) {
 		"caption-address",
 		"image-only",
 		"linked-profile",
+		"multi-caption-address",
 		"website-address",
 	}
 	for i, want := range wantIDs {
@@ -41,11 +42,16 @@ func TestLoadBundlesAllEvidenceScenarios(t *testing.T) {
 		for _, ev := range fx.EvidenceProfile {
 			seenEvidence[ev] = true
 		}
-		if fx.ExpectedExtraction.RestaurantName == "" || fx.ExpectedExtraction.Address == "" {
-			t.Errorf("fixture %q has incomplete expected extraction", fx.Id)
+		if len(fx.ExpectedExtractions) == 0 || len(fx.ExpectedPins) != len(fx.ExpectedExtractions) {
+			t.Errorf("fixture %q has mismatched expected arrays", fx.Id)
 		}
-		if fx.ExpectedPin.Label != fx.ExpectedExtraction.RestaurantName {
-			t.Errorf("fixture %q pin label %q != restaurant %q", fx.Id, fx.ExpectedPin.Label, fx.ExpectedExtraction.RestaurantName)
+		for i, extraction := range fx.ExpectedExtractions {
+			if extraction.RestaurantName == "" || extraction.Address == "" {
+				t.Errorf("fixture %q extraction[%d] incomplete", fx.Id, i)
+			}
+			if fx.ExpectedPins[i].Label != extraction.RestaurantName {
+				t.Errorf("fixture %q pin[%d] label %q != restaurant %q", fx.Id, i, fx.ExpectedPins[i].Label, extraction.RestaurantName)
+			}
 		}
 	}
 
@@ -140,16 +146,23 @@ func TestLoadRejectsInvalidFixtures(t *testing.T) {
 		{
 			name: "empty restaurant name",
 			mutate: func(t *testing.T, fx *api.Fixture, dir string) {
-				fx.ExpectedExtraction.RestaurantName = ""
+				fx.ExpectedExtractions[0].RestaurantName = ""
 			},
-			want: "expectedExtraction",
+			want: "expectedExtractions",
 		},
 		{
 			name: "non-mock expected extraction source",
 			mutate: func(t *testing.T, fx *api.Fixture, dir string) {
-				fx.ExpectedExtraction.Source = api.ProvenanceReal
+				fx.ExpectedExtractions[0].Source = api.ProvenanceReal
 			},
 			want: "source",
+		},
+		{
+			name: "mismatched expected pins count",
+			mutate: func(t *testing.T, fx *api.Fixture, dir string) {
+				fx.ExpectedPins = fx.ExpectedPins[:0]
+			},
+			want: "expectedPins",
 		},
 		{
 			name: "file id mismatch",

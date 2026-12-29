@@ -6,8 +6,14 @@
     "url": "https://www.instagram.com/p/fixture-linked-profile/",
     "text": "Trying Via Carota tonight — profile linked: https://example.com/profiles/via-carota"
   },
-  "payloadTypes": ["url", "text"],
-  "evidenceProfile": ["caption", "linked_profile"],
+  "payloadTypes": [
+    "url",
+    "text"
+  ],
+  "evidenceProfile": [
+    "caption",
+    "linked_profile"
+  ],
   "evidenceItems": [
     {
       "type": "caption",
@@ -22,16 +28,20 @@
     }
   ],
   "media": [],
-  "expectedExtraction": {
-    "restaurantName": "Via Carota",
-    "address": "51 Grove St, New York, NY 10014",
-    "evidenceTypeUsed": "linked_profile",
-    "source": "mock"
-  },
-  "expectedPin": {
-    "label": "Via Carota",
-    "address": "51 Grove St, New York, NY 10014",
-    "latitude": 40.73163,
-    "longitude": -74.00474
-  }
+  "expectedExtractions": [
+    {
+      "restaurantName": "Via Carota",
+      "address": "51 Grove St, New York, NY 10014",
+      "evidenceTypeUsed": "linked_profile",
+      "source": "mock"
+    }
+  ],
+  "expectedPins": [
+    {
+      "label": "Via Carota",
+      "address": "51 Grove St, New York, NY 10014",
+      "latitude": 40.73163,
+      "longitude": -74.00474
+    }
+  ]
 }

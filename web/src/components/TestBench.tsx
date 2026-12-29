@@ -219,10 +219,15 @@ export function TestBench({
                       onClick={() => setCurrentSubmission(submission)}
                     >
                       <span>
-                        {submission.extraction?.restaurantName ?? "Unresolved"}
+                        {submission.extractions[0]?.restaurantName ?? "Unresolved"}
+                        {submission.extractions.length > 1
+                          ? ` +${submission.extractions.length - 1}`
+                          : ""}
                       </span>
                       <span className="submission-meta">
                         {submission.mode} · {submission.status} ·{" "}
+                        {submission.extractions.length} restaurant
+                        {submission.extractions.length === 1 ? "" : "s"} ·{" "}
                         {submission.evidenceProfile.join(", ")}
                       </span>
                     </button>

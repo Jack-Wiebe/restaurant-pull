@@ -23,13 +23,26 @@ export function SubmissionDetail({ submission }: SubmissionDetailProps) {
     );
   }
 
-  const { extraction, pin } = submission;
+  const extractions = submission.extractions ?? [];
+  const pins = submission.pins ?? [];
   const pinSource =
     submission.stages.find((stage) => stage.name === "create_pin")?.source ??
     (submission.mode === "mock" ? "mock" : "real");
-  const extractionTitle =
-    extraction?.source === "real" ? "Real extraction" : "Mock extraction";
-  const pinTitle = pinSource === "real" ? "Real pin" : "Mock pin";
+  const allMockExtractions = extractions.every((item) => item.source === "mock");
+  const extractionTitle = allMockExtractions
+    ? extractions.length > 1
+      ? "Mock extractions"
+      : "Mock extraction"
+    : extractions.length > 1
+      ? "Real extractions"
+      : "Real extraction";
+  const pinTitle = pinSource === "real"
+    ? pins.length > 1
+      ? "Real pins"
+      : "Real pin"
+    : pins.length > 1
+      ? "Mock pins"
+      : "Mock pin";
 
   return (
     <div className="card submission-detail">
@@ -97,59 +110,63 @@ export function SubmissionDetail({ submission }: SubmissionDetailProps) {
       <div className="result-grid">
         <section>
           <div className="section-heading-row">
-            <h3>{extractionTitle}</h3>
-            {extraction ? (
-              <span className={`source-badge source-${extraction.source}`}>
-                {extraction.source}
-              </span>
+            <h3>{extractions.length > 0 ? extractionTitle : "Extracted restaurants"}</h3>
+            {extractions.length > 0 ? (
+              <span className="count-badge">{extractions.length}</span>
             ) : null}
           </div>
-          {extraction ? (
-            <dl className="detail-list">
-              <div>
-                <dt>Restaurant</dt>
-                <dd>{extraction.restaurantName}</dd>
-              </div>
-              <div>
-                <dt>Address</dt>
-                <dd>{extraction.address}</dd>
-              </div>
-              <div>
-                <dt>Evidence used</dt>
-                <dd>{extraction.evidenceTypeUsed}</dd>
-              </div>
-            </dl>
+          {extractions.length > 0 ? (
+            <ul className="result-list">
+              {extractions.map((extraction, index) => (
+                <li
+                  key={`${extraction.restaurantName}-${extraction.address}-${index}`}
+                  className="result-item"
+                >
+                  <div className="result-item-heading">
+                    <strong>{extraction.restaurantName}</strong>
+                    <span className={`source-badge source-${extraction.source}`}>
+                      {extraction.source}
+                    </span>
+                  </div>
+                  <p className="result-address">{extraction.address}</p>
+                  <p className="result-meta">
+                    Evidence: {extraction.evidenceTypeUsed}
+                  </p>
+                </li>
+              ))}
+            </ul>
           ) : (
-            <p>No extraction result.</p>
+            <p>No extraction results.</p>
           )}
         </section>
 
         <section>
           <div className="section-heading-row">
-            <h3>{pinTitle}</h3>
-            {pin ? (
-              <span className={`source-badge source-${pinSource}`}>{pinSource}</span>
+            <h3>{pins.length > 0 ? pinTitle : "Map pins"}</h3>
+            {pins.length > 0 ? (
+              <>
+                <span className={`source-badge source-${pinSource}`}>{pinSource}</span>
+                <span className="count-badge">{pins.length}</span>
+              </>
             ) : null}
           </div>
-          {pin ? (
-            <dl className="detail-list">
-              <div>
-                <dt>Label</dt>
-                <dd>{pin.label}</dd>
-              </div>
-              <div>
-                <dt>Address</dt>
-                <dd>{pin.address}</dd>
-              </div>
-              <div>
-                <dt>Coordinates</dt>
-                <dd className="mono">
-                  {pin.latitude.toFixed(6)}, {pin.longitude.toFixed(6)}
-                </dd>
-              </div>
-            </dl>
+          {pins.length > 0 ? (
+            <ul className="result-list">
+              {pins.map((pin, index) => (
+                <li
+                  key={`${pin.label}-${pin.address}-${index}`}
+                  className="result-item"
+                >
+                  <strong>{pin.label}</strong>
+                  <p className="result-address">{pin.address}</p>
+                  <p className="result-meta mono">
+                    {pin.latitude.toFixed(6)}, {pin.longitude.toFixed(6)}
+                  </p>
+                </li>
+              ))}
+            </ul>
           ) : (
-            <p>No pin result.</p>
+            <p>No pin results.</p>
           )}
         </section>
       </div>

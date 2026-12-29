@@ -13,8 +13,14 @@
       }
     ]
   },
-  "payloadTypes": ["url", "text", "image"],
-  "evidenceProfile": ["image"],
+  "payloadTypes": [
+    "url",
+    "text",
+    "image"
+  ],
+  "evidenceProfile": [
+    "image"
+  ],
   "evidenceItems": [
     {
       "type": "image",
@@ -30,16 +36,20 @@
       "label": "Fixture storefront image"
     }
   ],
-  "expectedExtraction": {
-    "restaurantName": "Lucali",
-    "address": "575 Henry St, Brooklyn, NY 11231",
-    "evidenceTypeUsed": "image",
-    "source": "mock"
-  },
-  "expectedPin": {
-    "label": "Lucali",
-    "address": "575 Henry St, Brooklyn, NY 11231",
-    "latitude": 40.6807,
-    "longitude": -73.9978
-  }
+  "expectedExtractions": [
+    {
+      "restaurantName": "Lucali",
+      "address": "575 Henry St, Brooklyn, NY 11231",
+      "evidenceTypeUsed": "image",
+      "source": "mock"
+    }
+  ],
+  "expectedPins": [
+    {
+      "label": "Lucali",
+      "address": "575 Henry St, Brooklyn, NY 11231",
+      "latitude": 40.6807,
+      "longitude": -73.9978
+    }
+  ]
 }

@@ -14,6 +14,16 @@ import (
 	"github.com/google/uuid"
 )
 
+type persistedSubmission struct {
+	api.Submission
+	LegacyExtraction *api.ExtractionResult `json:"extraction,omitempty"`
+	LegacyPin        *api.MapPin           `json:"pin,omitempty"`
+}
+
+type persistedSubmissionList struct {
+	Submissions []persistedSubmission `json:"submissions"`
+}
+
 // Store is a mutex-protected in-memory list of submissions persisted after each write.
 type Store struct {
 	mu          sync.RWMutex
@@ -39,22 +49,34 @@ func New(path string) (*Store, error) {
 		return s, nil
 	}
 
-	var list api.SubmissionList
-	if err := json.Unmarshal(data, &list); err != nil {
+	var persisted persistedSubmissionList
+	if err := json.Unmarshal(data, &persisted); err != nil {
 		return nil, fmt.Errorf("decode submissions file: %w", err)
 	}
-	if list.Submissions == nil {
-		list.Submissions = []api.Submission{}
-	}
-	seen := make(map[uuid.UUID]bool, len(list.Submissions))
-	for _, sub := range list.Submissions {
+	submissions := make([]api.Submission, 0, len(persisted.Submissions))
+	seen := make(map[uuid.UUID]bool, len(persisted.Submissions))
+	for _, legacy := range persisted.Submissions {
+		sub := legacy.Submission
+		if sub.Extractions == nil {
+			sub.Extractions = []api.ExtractionResult{}
+		}
+		if sub.Pins == nil {
+			sub.Pins = []api.MapPin{}
+		}
+		if len(sub.Extractions) == 0 && legacy.LegacyExtraction != nil {
+			sub.Extractions = append(sub.Extractions, *legacy.LegacyExtraction)
+		}
+		if len(sub.Pins) == 0 && legacy.LegacyPin != nil {
+			sub.Pins = append(sub.Pins, *legacy.LegacyPin)
+		}
 		if seen[sub.Id] {
 			return nil, fmt.Errorf("duplicate submission id %s in store", sub.Id)
 		}
 		seen[sub.Id] = true
+		submissions = append(submissions, sub)
 	}
-	sortNewestFirst(list.Submissions)
-	s.submissions = list.Submissions
+	sortNewestFirst(submissions)
+	s.submissions = submissions
 	return s, nil
 }
 
@@ -82,6 +104,12 @@ func (s *Store) Create(sub api.Submission) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if sub.Extractions == nil {
+		sub.Extractions = []api.ExtractionResult{}
+	}
+	if sub.Pins == nil {
+		sub.Pins = []api.MapPin{}
+	}
 	for _, existing := range s.submissions {
 		if existing.Id == sub.Id {
 			return fmt.Errorf("submission %s already exists", sub.Id)

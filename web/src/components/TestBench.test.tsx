@@ -7,6 +7,7 @@ import { TestBench } from "./TestBench";
 import {
   makeCaptionFixture,
   makeImageFixture,
+  makeMultiFixture,
   makeRealSubmission,
   makeSubmission,
 } from "@/test-support/fixtures";
@@ -172,12 +173,22 @@ describe("TestBench", () => {
         url: "https://www.instagram.com/p/Manual1/",
         text: manualCaption,
       },
-      extraction: {
-        restaurantName: "Pai Northern Thai Kitchen",
-        address: "18 Duncan St, Toronto, ON M5H 3G8",
-        evidenceTypeUsed: "caption",
-        source: "real",
-      },
+      extractions: [
+        {
+          restaurantName: "Pai Northern Thai Kitchen",
+          address: "18 Duncan St, Toronto, ON M5H 3G8",
+          evidenceTypeUsed: "caption",
+          source: "real",
+        },
+      ],
+      pins: [
+        {
+          label: "Pai Northern Thai Kitchen",
+          address: "18 Duncan St, Toronto, ON M5H 3G8",
+          latitude: 43.65,
+          longitude: -79.38,
+        },
+      ],
     });
     const createSubmission = vi
       .fn()
@@ -222,6 +233,35 @@ describe("TestBench", () => {
     });
     expect(await screen.findByText("Real output")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("shows multiple extraction cards and multiple map pins for multi fixtures", async () => {
+    const user = userEvent.setup();
+    const multiFixture = makeMultiFixture();
+    const created = makeSubmission(multiFixture, {
+      id: "55555555-5555-4555-8555-555555555555",
+    });
+    const api = makeFakeApi({
+      listFixtures: vi.fn().mockResolvedValue([multiFixture]),
+      createSubmission: vi.fn().mockResolvedValue(created),
+    });
+
+    renderBench(api);
+    await screen.findByLabelText("Fixture scenario");
+    await user.click(screen.getByRole("button", { name: "Send share" }));
+
+    await waitFor(() => expect(api.createSubmission).toHaveBeenCalledTimes(1));
+    expect(
+      await screen.findByRole("heading", { name: "Mock extractions" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Mock pins" })).toBeInTheDocument();
+    expect(screen.getByText("2 pins plotted.")).toBeInTheDocument();
+    expect(screen.getAllByText("Joe's Pizza").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Via Carota").length).toBeGreaterThan(0);
+    const map = screen.getByTestId("fake-map");
+    expect(within(map).getAllByTestId("fake-pin")).toHaveLength(2);
+    const historyButton = screen.getByRole("button", { name: /Joe's Pizza \+1/ });
+    expect(historyButton).toHaveTextContent("2 restaurants");
   });
 
   it("shows submission errors returned by the API", async () => {

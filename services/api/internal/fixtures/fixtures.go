@@ -226,26 +226,35 @@ func validateFixture(root string, fx api.Fixture) (map[string]string, error) {
 		}
 	}
 
-	if strings.TrimSpace(fx.ExpectedExtraction.RestaurantName) == "" || strings.TrimSpace(fx.ExpectedExtraction.Address) == "" {
-		return nil, fmt.Errorf("expectedExtraction needs restaurantName and address")
+	if len(fx.ExpectedExtractions) == 0 {
+		return nil, fmt.Errorf("expectedExtractions must not be empty")
 	}
-	if !fx.ExpectedExtraction.EvidenceTypeUsed.Valid() || !profile[fx.ExpectedExtraction.EvidenceTypeUsed] {
-		return nil, fmt.Errorf("expectedExtraction evidenceTypeUsed %q is not in evidenceProfile", fx.ExpectedExtraction.EvidenceTypeUsed)
+	if len(fx.ExpectedPins) != len(fx.ExpectedExtractions) {
+		return nil, fmt.Errorf("expectedPins count %d must match expectedExtractions count %d", len(fx.ExpectedPins), len(fx.ExpectedExtractions))
 	}
-	if fx.ExpectedExtraction.Source != api.ProvenanceMock {
-		return nil, fmt.Errorf("expectedExtraction source must be mock")
-	}
-	if strings.TrimSpace(fx.ExpectedPin.Label) == "" || strings.TrimSpace(fx.ExpectedPin.Address) == "" {
-		return nil, fmt.Errorf("expectedPin needs label and address")
-	}
-	if fx.ExpectedPin.Label != fx.ExpectedExtraction.RestaurantName || fx.ExpectedPin.Address != fx.ExpectedExtraction.Address {
-		return nil, fmt.Errorf("expectedPin label/address must match expectedExtraction")
-	}
-	if fx.ExpectedPin.Latitude < -90 || fx.ExpectedPin.Latitude > 90 || fx.ExpectedPin.Longitude < -180 || fx.ExpectedPin.Longitude > 180 {
-		return nil, fmt.Errorf("expectedPin coordinates out of range")
-	}
-	if fx.ExpectedPin.Latitude == 0 && fx.ExpectedPin.Longitude == 0 {
-		return nil, fmt.Errorf("expectedPin coordinates must not both be zero")
+	for i, extraction := range fx.ExpectedExtractions {
+		if strings.TrimSpace(extraction.RestaurantName) == "" || strings.TrimSpace(extraction.Address) == "" {
+			return nil, fmt.Errorf("expectedExtractions[%d] needs restaurantName and address", i)
+		}
+		if !extraction.EvidenceTypeUsed.Valid() || !profile[extraction.EvidenceTypeUsed] {
+			return nil, fmt.Errorf("expectedExtractions[%d] evidenceTypeUsed %q is not in evidenceProfile", i, extraction.EvidenceTypeUsed)
+		}
+		if extraction.Source != api.ProvenanceMock {
+			return nil, fmt.Errorf("expectedExtractions[%d] source must be mock", i)
+		}
+		pin := fx.ExpectedPins[i]
+		if strings.TrimSpace(pin.Label) == "" || strings.TrimSpace(pin.Address) == "" {
+			return nil, fmt.Errorf("expectedPins[%d] needs label and address", i)
+		}
+		if pin.Label != extraction.RestaurantName || pin.Address != extraction.Address {
+			return nil, fmt.Errorf("expectedPins[%d] label/address must match expectedExtractions[%d]", i, i)
+		}
+		if pin.Latitude < -90 || pin.Latitude > 90 || pin.Longitude < -180 || pin.Longitude > 180 {
+			return nil, fmt.Errorf("expectedPins[%d] coordinates out of range", i)
+		}
+		if pin.Latitude == 0 && pin.Longitude == 0 {
+			return nil, fmt.Errorf("expectedPins[%d] coordinates must not both be zero", i)
+		}
 	}
 
 	return mediaPaths, nil
