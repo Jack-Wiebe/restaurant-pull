@@ -377,7 +377,8 @@ func TestListSubmissionsReturnsEmptyArray(t *testing.T) {
 
 func TestClearSubmissionsRemovesAllStoredSubmissionsAndPins(t *testing.T) {
 	storePath := filepath.Join(t.TempDir(), "submissions.json")
-	ts, catalog := newTestServer(t, storePath)
+	fetcher := &fakeFetcher{}
+	ts, catalog := newTestServer(t, storePath, WithFetcher(fetcher))
 	fx, ok := catalog.Get("caption-address")
 	if !ok {
 		t.Fatal("caption-address fixture missing")
@@ -402,6 +403,9 @@ func TestClearSubmissionsRemovesAllStoredSubmissionsAndPins(t *testing.T) {
 	}
 	if len(data) != 0 {
 		t.Errorf("DELETE body = %q, want empty", data)
+	}
+	if fetcher.cacheCleared != 1 {
+		t.Errorf("fetcher cache cleared %d times, want 1", fetcher.cacheCleared)
 	}
 
 	resp, data = doJSONRequest(t, http.MethodGet, ts.URL+"/v1/submissions", nil)
@@ -444,17 +448,22 @@ func assertErrorCode(t *testing.T, data []byte, wantCode string) {
 func strPtr(v string) *string { return &v }
 
 type fakeFetcher struct {
-	caption string
-	author  string
-	err     error
-	calls   int
-	lastURL string
+	caption      string
+	author       string
+	err          error
+	calls        int
+	lastURL      string
+	cacheCleared int
 }
 
 func (f *fakeFetcher) FetchPost(_ context.Context, rawURL string) (instagram.PostContent, error) {
 	f.calls++
 	f.lastURL = rawURL
 	return instagram.PostContent{Caption: f.caption, AuthorHandle: f.author}, f.err
+}
+
+func (f *fakeFetcher) ClearCache() {
+	f.cacheCleared++
 }
 
 type fakeGeocoder struct {

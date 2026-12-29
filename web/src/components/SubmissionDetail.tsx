@@ -1,10 +1,54 @@
 "use client";
 
+import { useState } from "react";
 import type { Submission } from "@/lib/api/client";
+import { formatSubmissionLogs } from "@/lib/logs";
 import { PipelineStages } from "./PipelineStages";
 
 interface SubmissionDetailProps {
   submission: Submission | null;
+}
+
+function SubmissionLogs({ submission }: { submission: Submission }) {
+  const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState<string | null>(null);
+  const logs = formatSubmissionLogs(submission);
+
+  async function handleCopy() {
+    setCopyError(null);
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error("Clipboard is not available in this browser.");
+      }
+      await navigator.clipboard.writeText(logs);
+      setCopied(true);
+    } catch (error) {
+      setCopied(false);
+      setCopyError(
+        error instanceof Error ? error.message : "Unable to copy logs.",
+      );
+    }
+  }
+
+  return (
+    <section className="logs-section" aria-labelledby="logs-heading">
+      <div className="section-heading-row">
+        <h3 id="logs-heading">Logs</h3>
+        <button type="button" className="copy-logs-button" onClick={handleCopy}>
+          {copied ? "Copied" : "Copy logs"}
+        </button>
+      </div>
+      {copyError ? (
+        <p className="error" role="alert">
+          {copyError}
+        </p>
+      ) : null}
+      <details className="logs-details">
+        <summary>Show readable logs</summary>
+        <pre className="logs-output">{logs}</pre>
+      </details>
+    </section>
+  );
 }
 
 const MODE_LABELS: Record<Submission["mode"], string> = {
@@ -172,6 +216,7 @@ export function SubmissionDetail({ submission }: SubmissionDetailProps) {
       </div>
 
       <PipelineStages stages={submission.stages} />
+      <SubmissionLogs key={submission.id} submission={submission} />
     </div>
   );
 }

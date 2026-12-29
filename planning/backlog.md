@@ -4,6 +4,13 @@ All known unfinished work belongs here: phases, tasks, slices, ideas, and follow
 
 ## Standalone tasks and ideas
 
+- [ ] **Fix multi-name caption search and partial-address/author profile resolution** (bug; parked 2026-12-29 for optimization chore; follow-up work includes OSM aliases/GTA/Places optional fallback and Logs section)
+  - **Status:** In review — implementation/checks/live keyless smoke complete; user moved to optimization before confirmation; changes uncommitted at optimization start.
+  - **Done:** CityHints cleanup; fair name/city search with possessive/comma/BBQ aliases and Ontario/GTA fallback; result-name validation and unresolved reporting; post author metadata + conservative author profile inference; partial caption addresses; optional `internal/places` Google Places provider behind `GOOGLE_PLACES_API_KEY`/`-google-places-api-key`; copyable readable Logs section; GLOSSARY/TESTING/tracker updates.
+  - **Checks run earlier:** `make test` passed (contract lint/codegen drift, all Go packages incl `internal/places`, Vitest 9 files/37 tests, `tsc --noEmit`, `next build`); `go vet ./...` passed; keyless live smoke `Dhdc32ntHwc` → 5 pins + unresolved `The Sandwich King (Places fallback not configured)`; `DgSkZO7svba`, `CvAonmztJ8-`, `/lambosdeli/`, Df3, `DhOpK6Yskz7`, `DgaqWb_B-O8` regressions passed. Places 6/6 covered by fake/httptest tests only (no API key configured).
+  - **Next action:** Confirm completion after optimization chore and manual smoke; then move to `planning/completed.md`.
+  - **Open decisions:** None; The Sandwich King resolution deferred to backlog follow-up because no API key/billing desired.
+
 - [ ] **Multi-location branch extraction, caption-to-profile discovery, and direct profile URLs** (feature; parked 2026-12-29 for follow-up bug task; committed as `c0064bf`)
   - **Status:** In review — implementation/automated checks/live API smoke complete; user committed `c0064bf` and reported follow-up bugs (`Dhdc32ntHwc`, `DgSkZO7svba`) now handled by active bug task; user confirmation pending.
   - **Done:** Profile URL parsing/direct-profile flow, conservative brand-hashtag caption→profile inference + identity validation, profile bio/meta multi-address branch extraction, bounded same-site website location-page following + multi JSON-LD/HTML addresses, geocode address validation/bare fallback, web Real Share copy/tests, GLOSSARY/TESTING/tracker updates; pending multi-restaurant tracker cleanup completed.
@@ -43,4 +50,9 @@ All known unfinished work belongs here: phases, tasks, slices, ideas, and follow
 
 ## Follow-ups
 
+- [ ] **Resolve OSM-missing restaurant names (The Sandwich King / Dhdc32ntHwc)** (follow-up; queued 2026-12-29)
+  - **Context:** `Dhdc32ntHwc` keyless now resolves 5 of 6 restaurants via OpenStreetMap aliases/GTA fallback (`Fuego’s`, `Plaza Latina`, `Crosstown Craft Barbeque`, `Brasas Churrasqueira`, `Il Postino Ristorante`). `The Sandwich King` is absent from OSM and remains unresolved with `Places fallback not configured`. Public web/Instagram lists it at `1967 Taunton Rd, Clarington, ON L0B 1J0` (`@thesandwichkingfoodtruck`).
+  - **Current decision:** Do not configure API keys or billing for now. Optional Google Places provider code is already wired behind `GOOGLE_PLACES_API_KEY` / `-google-places-api-key` (disabled when unset) and tested with fake/`httptest` providers.
+  - **Options when resumed:** enable the optional Places key; add a keyless manual-address fallback in the test bench that geocodes pasted addresses with Nominatim (OSM has the `1967 Taunton Road` address node); or add another provider with acceptable terms.
+  - **Acceptance when picked up:** `Dhdc32ntHwc` can return all 6 pins including The Sandwich King at the verified address while retaining the explicit unresolved/keyless behavior without a provider.
 - [ ] Check whether ReciMe-style native SwiftUI/Kotlin clients need any contract changes once real share payloads/uploads are known — after local test bench smoke.

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/cache"
 	"golang.org/x/net/html"
 )
 
@@ -82,6 +83,7 @@ type Client struct {
 	HTTPClient   *http.Client
 	MaxBytes     int64
 	AllowPrivate bool
+	cache        *cache.Cache[string, Page]
 }
 
 // NewClient creates a client with conservative defaults.
@@ -93,6 +95,14 @@ func NewClient(userAgent string) *Client {
 		UserAgent:  userAgent,
 		HTTPClient: &http.Client{Timeout: 10 * time.Second},
 		MaxBytes:   2 << 20,
+		cache:      cache.New[string, Page](128, 10*time.Minute),
+	}
+}
+
+// ClearCache clears cached fetched pages.
+func (c *Client) ClearCache() {
+	if c != nil {
+		c.cache.Clear()
 	}
 }
 
@@ -101,6 +111,10 @@ func (c *Client) FetchPage(ctx context.Context, rawURL string) (Page, error) {
 	startURL, err := validateFetchURL(rawURL, c.AllowPrivate)
 	if err != nil {
 		return Page{}, err
+	}
+	cacheKey := startURL.String()
+	if cached, ok := c.cache.Get(cacheKey); ok {
+		return clonePage(cached), nil
 	}
 
 	baseClient := c.HTTPClient
@@ -157,7 +171,14 @@ func (c *Client) FetchPage(ctx context.Context, rawURL string) (Page, error) {
 	}
 	page := ParseHTML(body, finalURL)
 	page.URL = finalURL
+	c.cache.Set(cacheKey, clonePage(page))
 	return page, nil
+}
+
+func clonePage(page Page) Page {
+	page.Links = append([]string{}, page.Links...)
+	page.Places = append([]StructuredPlace{}, page.Places...)
+	return page
 }
 
 func validateFetchURL(raw string, allowPrivate bool) (*url.URL, error) {

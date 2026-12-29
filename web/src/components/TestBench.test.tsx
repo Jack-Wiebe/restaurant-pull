@@ -166,8 +166,8 @@ describe("TestBench", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("fetch_profile")).toBeInTheDocument();
     expect(
-      screen.getByText(/Lunch at Joe's Pizza, 7 Carmine St/),
-    ).toBeInTheDocument();
+      screen.getAllByText(/Lunch at Joe's Pizza, 7 Carmine St/).length,
+    ).toBeGreaterThan(0);
     expect(screen.getByText("1 pin plotted.")).toBeInTheDocument();
     const map = screen.getByTestId("fake-map");
     expect(within(map).getByText(/Joe's Pizza/)).toBeInTheDocument();

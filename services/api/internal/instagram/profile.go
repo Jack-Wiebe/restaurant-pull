@@ -10,8 +10,10 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/cache"
 	"golang.org/x/net/html"
 )
 
@@ -100,6 +102,7 @@ type ProfileClient struct {
 	UserAgent  string
 	HTTPClient *http.Client
 	MaxBytes   int64
+	cache      *cache.Cache[string, Profile]
 }
 
 // NewProfileClient creates a profile client with local conservative defaults.
@@ -112,6 +115,14 @@ func NewProfileClient(userAgent string) *ProfileClient {
 		UserAgent:  userAgent,
 		HTTPClient: &http.Client{Timeout: 10 * time.Second},
 		MaxBytes:   2 << 20,
+		cache:      cache.New[string, Profile](256, 10*time.Minute),
+	}
+}
+
+// ClearCache clears cached public profile data.
+func (c *ProfileClient) ClearCache() {
+	if c != nil {
+		c.cache.Clear()
 	}
 }
 
@@ -165,9 +176,23 @@ func (c *ProfileClient) FetchProfile(ctx context.Context, rawHandle string) (Pro
 	if err != nil {
 		return Profile{}, &ProfileFetchError{Handle: rawHandle, Reason: "invalid handle", Err: err}
 	}
+	if cached, ok := c.cache.Get(handle); ok {
+		return cloneProfile(cached), nil
+	}
 
-	pageData, pageErr := c.fetch(ctx, "/"+handle+"/")
-	embedData, embedErr := c.fetch(ctx, "/"+handle+"/embed/")
+	var pageData, embedData []byte
+	var pageErr, embedErr error
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		pageData, pageErr = c.fetch(ctx, "/"+handle+"/")
+	}()
+	go func() {
+		defer wg.Done()
+		embedData, embedErr = c.fetch(ctx, "/"+handle+"/embed/")
+	}()
+	wg.Wait()
 	if pageErr != nil && embedErr != nil {
 		return Profile{}, &ProfileFetchError{
 			Handle: handle,
@@ -185,7 +210,14 @@ func (c *ProfileClient) FetchProfile(ctx context.Context, rawHandle string) (Pro
 		embedProfile := ParseProfileEmbedHTML(embedData, handle)
 		mergeProfile(&profile, embedProfile)
 	}
+	c.cache.Set(handle, cloneProfile(profile))
 	return profile, nil
+}
+
+func cloneProfile(profile Profile) Profile {
+	profile.WebsiteLinks = append([]string{}, profile.WebsiteLinks...)
+	profile.PostCaptions = append([]string{}, profile.PostCaptions...)
+	return profile
 }
 
 func mergeProfile(dst *Profile, src Profile) {

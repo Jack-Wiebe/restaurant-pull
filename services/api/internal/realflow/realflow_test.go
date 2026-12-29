@@ -3,13 +3,17 @@ package realflow
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/api"
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/geocode"
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/instagram"
+	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/places"
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/website"
 )
 
@@ -35,6 +39,39 @@ type fakeGeocoder struct {
 	queries  []string
 }
 
+type fakePlacesSearcher struct {
+	mu            sync.Mutex
+	handler       func(query string) ([]places.Place, error)
+	calls         []string
+	delay         time.Duration
+	active        int
+	maxConcurrent int
+}
+
+func (f *fakePlacesSearcher) SearchText(_ context.Context, query string) ([]places.Place, error) {
+	f.mu.Lock()
+	f.calls = append(f.calls, query)
+	f.active++
+	if f.active > f.maxConcurrent {
+		f.maxConcurrent = f.active
+	}
+	handler := f.handler
+	delay := f.delay
+	f.mu.Unlock()
+	if delay > 0 {
+		time.Sleep(delay)
+	}
+	var results []places.Place
+	var err error
+	if handler != nil {
+		results, err = handler(query)
+	}
+	f.mu.Lock()
+	f.active--
+	f.mu.Unlock()
+	return results, err
+}
+
 func (g *fakeGeocoder) Geocode(_ context.Context, query string) (geocode.Location, error) {
 	g.called = true
 	g.queries = append(g.queries, query)
@@ -45,55 +82,95 @@ func (g *fakeGeocoder) Geocode(_ context.Context, query string) (geocode.Locatio
 }
 
 type fakeProfileFetcher struct {
-	profile  instagram.Profile
-	profiles map[string]instagram.Profile
-	err      error
-	called   bool
-	handles  []string
+	mu            sync.Mutex
+	profile       instagram.Profile
+	profiles      map[string]instagram.Profile
+	err           error
+	called        bool
+	handles       []string
+	delay         time.Duration
+	active        int
+	maxConcurrent int
 }
 
 func (f *fakeProfileFetcher) FetchProfile(_ context.Context, handle string) (instagram.Profile, error) {
+	f.mu.Lock()
 	f.called = true
 	f.handles = append(f.handles, handle)
+	f.active++
+	if f.active > f.maxConcurrent {
+		f.maxConcurrent = f.active
+	}
+	var profile instagram.Profile
+	var err error
 	if f.profiles != nil {
-		if profile, ok := f.profiles[handle]; ok {
-			return profile, nil
+		if found, ok := f.profiles[handle]; ok {
+			profile = found
+		} else if f.err != nil {
+			err = f.err
+		} else {
+			err = errors.New("profile not found")
 		}
-		if f.err != nil {
-			return instagram.Profile{}, f.err
-		}
-		return instagram.Profile{}, errors.New("profile not found")
+	} else if f.err != nil {
+		err = f.err
+	} else {
+		profile = f.profile
 	}
-	if f.err != nil {
-		return instagram.Profile{}, f.err
+	delay := f.delay
+	f.mu.Unlock()
+	if delay > 0 {
+		time.Sleep(delay)
 	}
-	return f.profile, nil
+	f.mu.Lock()
+	f.active--
+	f.mu.Unlock()
+	return profile, err
 }
 
 type fakeWebsiteFetcher struct {
-	page   website.Page
-	pages  map[string]website.Page
-	err    error
-	called bool
-	urls   []string
+	mu            sync.Mutex
+	page          website.Page
+	pages         map[string]website.Page
+	err           error
+	called        bool
+	urls          []string
+	delay         time.Duration
+	active        int
+	maxConcurrent int
 }
 
 func (f *fakeWebsiteFetcher) FetchPage(_ context.Context, rawURL string) (website.Page, error) {
+	f.mu.Lock()
 	f.called = true
 	f.urls = append(f.urls, rawURL)
+	f.active++
+	if f.active > f.maxConcurrent {
+		f.maxConcurrent = f.active
+	}
+	var page website.Page
+	var err error
 	if f.pages != nil {
-		if page, ok := f.pages[rawURL]; ok {
-			return page, nil
+		if found, ok := f.pages[rawURL]; ok {
+			page = found
+		} else if f.err != nil {
+			err = f.err
+		} else {
+			err = errors.New("page not found")
 		}
-		if f.err != nil {
-			return website.Page{}, f.err
-		}
-		return website.Page{}, errors.New("page not found")
+	} else if f.err != nil {
+		err = f.err
+	} else {
+		page = f.page
 	}
-	if f.err != nil {
-		return website.Page{}, f.err
+	delay := f.delay
+	f.mu.Unlock()
+	if delay > 0 {
+		time.Sleep(delay)
 	}
-	return f.page, nil
+	f.mu.Lock()
+	f.active--
+	f.mu.Unlock()
+	return page, err
 }
 
 func strPtr(v string) *string { return &v }
@@ -638,12 +715,40 @@ func TestRunDhdcListedRestaurantsFairNameCitySearchAndValidation(t *testing.T) {
 				DisplayName:    "Plaza Latina, Milvan Drive, Toronto, Ontario, M9M 2A8, Canada",
 				ConciseAddress: "Milvan Drive, Toronto, Ontario M9M 2A8",
 			}, nil
+		case strings.Contains(lower, "crosstown craft bbq toronto"):
+			return geocode.Location{
+				Latitude:       43.720346,
+				Longitude:      -79.2895153,
+				DisplayName:    "Crosstown Craft BBQ, 51 Comstock Road, Scarborough, Toronto, Ontario, M1L 2G6, Canada",
+				ConciseAddress: "51 Comstock Road, Toronto, Ontario M1L 2G6",
+			}, nil
+		case strings.Contains(lower, "brasas churrasqueira ontario"):
+			return geocode.Location{
+				Latitude:       43.543212,
+				Longitude:      -79.6920961,
+				DisplayName:    "Brasas Churrasqueira, Glen Erin Drive, Mississauga, Ontario, L5L 3T6, Canada",
+				ConciseAddress: "Glen Erin Drive, Mississauga, Ontario L5L 3T6",
+			}, nil
+		case strings.Contains(lower, "il postino ristorante ontario"):
+			return geocode.Location{
+				Latitude:       43.8675233,
+				Longitude:      -79.31244,
+				DisplayName:    "Il Postino Ristorante, 186, Main Street Unionville, Unionville, Markham, Ontario, L3R 2G9, Canada",
+				ConciseAddress: "186 Main Street Unionville, Markham, Ontario L3R 2G9",
+			}, nil
 		case strings.Contains(lower, "the sandwich king toronto"):
 			return geocode.Location{
 				Latitude:       43.6487,
 				Longitude:      -79.3960,
 				DisplayName:    "The Sandwich Table, Richmond Street West, Toronto, Ontario, M5V 1X2, Canada",
 				ConciseAddress: "Richmond Street West, Toronto, Ontario M5V 1X2",
+			}, nil
+		case strings.Contains(lower, "the sandwich king ontario"):
+			return geocode.Location{
+				Latitude:       43.2135,
+				Longitude:      -79.8300,
+				DisplayName:    "The King Sandwich, 310 King Street East, Hamilton, Ontario, L8N 1B9, Canada",
+				ConciseAddress: "310 King Street East, Hamilton, Ontario L8N 1B9",
 			}, nil
 		}
 		return geocode.Location{}, geocode.ErrNoResult
@@ -655,12 +760,15 @@ func TestRunDhdcListedRestaurantsFairNameCitySearchAndValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
-	if output.Status != api.SubmissionStatusResolved || len(output.Extractions) != 2 || len(output.Pins) != 2 {
-		t.Fatalf("status/extractions/pins = %q/%d/%d, want resolved/2/2: extractions=%+v stages=%+v", output.Status, len(output.Extractions), len(output.Pins), output.Extractions, output.Stages)
+	if output.Status != api.SubmissionStatusResolved || len(output.Extractions) != 5 || len(output.Pins) != 5 {
+		t.Fatalf("status/extractions/pins = %q/%d/%d, want resolved/5/5: extractions=%+v stages=%+v", output.Status, len(output.Extractions), len(output.Pins), output.Extractions, output.Stages)
 	}
 	want := map[string]string{
-		"Fuego’s":      "Danforth Avenue, Toronto, Ontario M4J 1L9",
-		"Plaza Latina": "Milvan Drive, Toronto, Ontario M9M 2A8",
+		"Fuego’s":                  "Danforth Avenue, Toronto, Ontario M4J 1L9",
+		"Plaza Latina":             "Milvan Drive, Toronto, Ontario M9M 2A8",
+		"Crosstown Craft Barbeque": "51 Comstock Road, Toronto, Ontario M1L 2G6",
+		"Brasas Churrasqueira":     "Glen Erin Drive, Mississauga, Ontario L5L 3T6",
+		"Il Postino Ristorante":    "186 Main Street Unionville, Markham, Ontario L3R 2G9",
 	}
 	for _, extraction := range output.Extractions {
 		address, ok := want[extraction.RestaurantName]
@@ -678,10 +786,10 @@ func TestRunDhdcListedRestaurantsFairNameCitySearchAndValidation(t *testing.T) {
 	}
 
 	for _, expected := range []string{
-		"crosstown craft barbeque toronto",
+		"crosstown craft bbq toronto",
 		"gorditas mexicanas",
 		"brasa",
-		"il postino ristorante toronto",
+		"il postino ristorante ontario",
 		"fuego's toronto",
 		"the sandwich king toronto",
 		"plaza latina toronto",
@@ -700,6 +808,18 @@ func TestRunDhdcListedRestaurantsFairNameCitySearchAndValidation(t *testing.T) {
 	if len(geocoder.queries) > maxGeocodeAttemptsPerTier {
 		t.Errorf("geocoder queries = %d, want <= %d", len(geocoder.queries), maxGeocodeAttemptsPerTier)
 	}
+	if len(geocoder.queries) > 10 {
+		t.Errorf("Dhdc geocoder queries = %d, want <= 10 after query-plan trimming: %v", len(geocoder.queries), geocoder.queries)
+	}
+	for _, query := range geocoder.queries {
+		lower := strings.ToLower(query)
+		if strings.Contains(lower, "crosstown craft barbeque") {
+			t.Errorf("query plan tried unmatched Barbeque spelling before BBQ alias: %q (all=%v)", query, geocoder.queries)
+		}
+		if strings.Contains(lower, "gorditas mexicanas plaza latina") {
+			t.Errorf("query plan tried combined comma list entry before components: %q (all=%v)", query, geocoder.queries)
+		}
+	}
 
 	var searchSummary string
 	for _, stage := range output.Stages {
@@ -707,24 +827,120 @@ func TestRunDhdcListedRestaurantsFairNameCitySearchAndValidation(t *testing.T) {
 			searchSummary = stage.Summary
 		}
 	}
-	if !strings.Contains(searchSummary, "2 restaurant candidate(s)") {
-		t.Errorf("search_name_city summary = %q, want resolved count 2", searchSummary)
+	if !strings.Contains(searchSummary, "5 restaurant candidate(s)") {
+		t.Errorf("search_name_city summary = %q, want resolved count 5", searchSummary)
 	}
-	for _, unresolved := range []string{"Crosstown Craft Barbeque", "Brasas Churrasqueira", "Il Postino Ristorante", "The Sandwich King"} {
-		if !strings.Contains(searchSummary, unresolved) {
-			t.Errorf("search_name_city summary %q missing unresolved %q", searchSummary, unresolved)
+	if !strings.Contains(searchSummary, "The Sandwich King") {
+		t.Errorf("search_name_city summary %q missing unresolved The Sandwich King", searchSummary)
+	}
+	for _, resolvedName := range []string{"Crosstown Craft Barbeque", "Brasas Churrasqueira", "Il Postino Ristorante", "Fuego’s", "Plaza Latina"} {
+		if strings.Contains(searchSummary[strings.Index(searchSummary, "unresolved:"):], resolvedName) {
+			t.Errorf("search_name_city summary lists resolved %q as unresolved: %q", resolvedName, searchSummary)
 		}
 	}
-	if strings.Count(searchSummary, "Crosstown Craft Barbeque") != 1 {
-		t.Errorf("search_name_city summary repeated first candidate: %q", searchSummary)
+	if strings.Count(searchSummary, "The Sandwich King") != 1 {
+		t.Errorf("search_name_city summary repeated unresolved candidate: %q", searchSummary)
 	}
-	if strings.Contains(searchSummary, "The Sandwich Table") {
+	if strings.Contains(searchSummary, "The Sandwich Table") || strings.Contains(searchSummary, "The King Sandwich") {
 		t.Errorf("search_name_city summary includes rejected mismatch: %q", searchSummary)
 	}
 	for _, extraction := range output.Extractions {
-		if strings.Contains(extraction.RestaurantName, "Sandwich") || strings.Contains(extraction.Address, "Richmond Street") {
+		if strings.Contains(extraction.RestaurantName, "Sandwich") || strings.Contains(extraction.Address, "Richmond Street") || strings.Contains(extraction.Address, "King Street East") {
 			t.Errorf("mismatched name/city result was stored: %+v", extraction)
 		}
+	}
+}
+
+func TestRunDhdcUsesPlacesFallbackForRemainingRestaurant(t *testing.T) {
+	captionText := "6 must-try restaurants in Toronto for 2027 Part 1 🇨🇦\n\n" +
+		"1. Crosstown Craft Barbeque\n2. Gorditas Mexicanas, Plaza Latina\n3. Brasas Churrasqueira\n" +
+		"4. Il Postino Ristorante\n5. Fuego’s\n6. The Sandwich King\n\n" +
+		"Save this for 2027. Part 2 next 👀\n\n#toronto #torontofood #torontoeats #gtafood #bestfoodtoronto"
+	geocoder := &fakeGeocoder{handler: func(query string) (geocode.Location, error) {
+		lower := strings.ToLower(query)
+		switch {
+		case strings.Contains(lower, "fuego's toronto"):
+			return geocode.Location{Latitude: 43.6777, Longitude: -79.3395, DisplayName: "Fuego's, Danforth Avenue, Toronto, Ontario, M4J 1L9, Canada", ConciseAddress: "Danforth Avenue, Toronto, Ontario M4J 1L9"}, nil
+		case strings.Contains(lower, "plaza latina toronto"):
+			return geocode.Location{Latitude: 43.7536, Longitude: -79.5446, DisplayName: "Plaza Latina, Milvan Drive, Toronto, Ontario, M9M 2A8, Canada", ConciseAddress: "Milvan Drive, Toronto, Ontario M9M 2A8"}, nil
+		case strings.Contains(lower, "crosstown craft bbq toronto"):
+			return geocode.Location{Latitude: 43.720346, Longitude: -79.2895153, DisplayName: "Crosstown Craft BBQ, 51 Comstock Road, Scarborough, Ontario, M1L 2G6, Canada", ConciseAddress: "51 Comstock Road, Toronto, Ontario M1L 2G6"}, nil
+		case strings.Contains(lower, "brasas churrasqueira ontario"):
+			return geocode.Location{Latitude: 43.543212, Longitude: -79.6920961, DisplayName: "Brasas Churrasqueira, Glen Erin Drive, Mississauga, Ontario, L5L 3T6, Canada", ConciseAddress: "Glen Erin Drive, Mississauga, Ontario L5L 3T6"}, nil
+		case strings.Contains(lower, "il postino ristorante ontario"):
+			return geocode.Location{Latitude: 43.8675233, Longitude: -79.31244, DisplayName: "Il Postino Ristorante, 186, Main Street Unionville, Unionville, Markham, Ontario, L3R 2G9, Canada", ConciseAddress: "186 Main Street Unionville, Markham, Ontario L3R 2G9"}, nil
+		case strings.Contains(lower, "the sandwich king toronto"):
+			return geocode.Location{Latitude: 43.6487, Longitude: -79.3960, DisplayName: "The Sandwich Table, Richmond Street West, Toronto, Ontario, M5V 1X2, Canada"}, nil
+		case strings.Contains(lower, "the sandwich king ontario"):
+			return geocode.Location{Latitude: 43.2135, Longitude: -79.83, DisplayName: "The King Sandwich, 310 King Street East, Hamilton, Ontario, L8N 1B9, Canada"}, nil
+		}
+		return geocode.Location{}, geocode.ErrNoResult
+	}}
+	placesSearcher := &fakePlacesSearcher{handler: func(query string) ([]places.Place, error) {
+		lower := strings.ToLower(query)
+		switch {
+		case strings.Contains(lower, "the sandwich king toronto"):
+			return []places.Place{{
+				Name:      "The Sandwich Table",
+				Address:   "1 Richmond Street West, Toronto, ON, Canada",
+				Latitude:  43.6487,
+				Longitude: -79.396,
+			}}, nil
+		case strings.Contains(lower, "the sandwich king ontario"):
+			return []places.Place{{
+				Name:      "The Sandwich King",
+				Address:   "1967 Taunton Rd, Clarington, ON L0B 1J0, Canada",
+				Latitude:  43.9564486,
+				Longitude: -78.7744397,
+			}}, nil
+		}
+		return nil, nil
+	}}
+
+	output, err := Run(context.Background(), Input{
+		Payload: api.SharePayload{Url: strPtr("https://www.instagram.com/p/Dhdc32ntHwc/"), Text: &captionText},
+	}, Deps{Fetcher: &fakeFetcher{}, Geocoder: geocoder, Places: placesSearcher})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if output.Status != api.SubmissionStatusResolved || len(output.Extractions) != 6 || len(output.Pins) != 6 {
+		t.Fatalf("status/extractions/pins = %q/%d/%d, want resolved/6/6: extractions=%+v stages=%+v", output.Status, len(output.Extractions), len(output.Pins), output.Extractions, output.Stages)
+	}
+	var sandwich *api.ExtractionResult
+	for i := range output.Extractions {
+		if output.Extractions[i].RestaurantName == "The Sandwich King" {
+			sandwich = &output.Extractions[i]
+		}
+		if strings.Contains(output.Extractions[i].RestaurantName, "Table") {
+			t.Errorf("mismatched Places result stored: %+v", output.Extractions[i])
+		}
+	}
+	if sandwich == nil {
+		t.Fatalf("missing The Sandwich King extraction: %+v", output.Extractions)
+	}
+	if sandwich.Address != "1967 Taunton Rd, Clarington, ON L0B 1J0, Canada" || sandwich.EvidenceTypeUsed != api.EvidenceTypeNameCitySearch {
+		t.Errorf("sandwich extraction = %+v", *sandwich)
+	}
+	for _, query := range placesSearcher.calls {
+		lower := strings.ToLower(query)
+		if !strings.Contains(lower, "the sandwich king") {
+			t.Errorf("Places provider called for already-resolved name: %q; all=%v", query, placesSearcher.calls)
+		}
+	}
+	if len(placesSearcher.calls) == 0 || len(placesSearcher.calls) > maxPlacesQueriesPerTier {
+		t.Errorf("Places calls = %v, want 1..%d", placesSearcher.calls, maxPlacesQueriesPerTier)
+	}
+	var searchSummary string
+	for _, stage := range output.Stages {
+		if stage.Name == api.SearchNameCity {
+			searchSummary = stage.Summary
+		}
+	}
+	if !strings.Contains(searchSummary, "6 restaurant candidate(s)") || !strings.Contains(searchSummary, "1 via Places fallback") {
+		t.Errorf("search_name_city summary = %q, want 6 candidates with Places fallback", searchSummary)
+	}
+	if strings.Contains(searchSummary, "unresolved:") || strings.Contains(searchSummary, "not configured") {
+		t.Errorf("search_name_city summary = %q, want no unresolved names", searchSummary)
 	}
 }
 
@@ -1441,6 +1657,114 @@ func TestRunBioIntersectionFallbackExtractionWithoutPinWhenGeocodeFails(t *testi
 	}
 	if len(geocoder.queries) == 0 || !strings.Contains(strings.ToLower(geocoder.queries[0]), "kent / slater") {
 		t.Errorf("geocoder queries = %v, want intersection query", geocoder.queries)
+	}
+}
+
+func TestRunPrefetchesMultipleProfilesConcurrently(t *testing.T) {
+	handles := []string{"spota", "spotb", "spotc", "spotd", "spote"}
+	profiles := make(map[string]instagram.Profile, len(handles))
+	for i, handle := range handles {
+		profiles[handle] = instagram.Profile{
+			Handle:   handle,
+			FullName: fmt.Sprintf("Spot %c", 'A'+i),
+			Bio:      fmt.Sprintf("%d King St, Toronto, ON M5H 2N2", 10*(i+1)),
+		}
+	}
+	profileFetcher := &fakeProfileFetcher{profiles: profiles, delay: 25 * time.Millisecond}
+	geocoder := &fakeGeocoder{handler: func(query string) (geocode.Location, error) {
+		return geocode.Location{Latitude: 43.65, Longitude: -79.38, DisplayName: query, ConciseAddress: query}, nil
+	}}
+	captionText := "Try @spota @spotb @spotc @spotd @spote"
+
+	output, err := Run(context.Background(), Input{
+		Payload: api.SharePayload{Url: strPtr("https://www.instagram.com/p/ProfileParallel/"), Text: &captionText},
+	}, Deps{Fetcher: &fakeFetcher{}, ProfileFetcher: profileFetcher, Geocoder: geocoder})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if len(output.Extractions) != len(handles) {
+		t.Fatalf("extractions = %d, want %d: %+v", len(output.Extractions), len(handles), output.Extractions)
+	}
+	for i, handle := range handles {
+		wantName := fmt.Sprintf("Spot %c", 'A'+i)
+		if output.Extractions[i].RestaurantName != wantName {
+			t.Errorf("extraction[%d] name = %q, want %q (handle %s)", i, output.Extractions[i].RestaurantName, wantName, handle)
+		}
+	}
+	if profileFetcher.maxConcurrent < 2 || profileFetcher.maxConcurrent > maxProfileFetchConcurrency {
+		t.Errorf("max concurrent profile fetches = %d, want 2..%d", profileFetcher.maxConcurrent, maxProfileFetchConcurrency)
+	}
+}
+
+func TestRunWebsiteFetchesLocationPagesConcurrently(t *testing.T) {
+	captionText := "See https://spot.example/"
+	pages := map[string]website.Page{
+		"https://spot.example/": {
+			URL:   "https://spot.example/",
+			Title: "Spot",
+			Links: []string{"https://spot.example/locations/a", "https://spot.example/locations/b"},
+		},
+		"https://spot.example/locations/a": {
+			URL:   "https://spot.example/locations/a",
+			Title: "Spot",
+			Text:  "10 King St, Toronto, ON M5H 2N2",
+		},
+		"https://spot.example/locations/b": {
+			URL:   "https://spot.example/locations/b",
+			Title: "Spot",
+			Text:  "20 Queen St, Toronto, ON M5H 2N2",
+		},
+	}
+	websiteFetcher := &fakeWebsiteFetcher{pages: pages, delay: 25 * time.Millisecond}
+	geocoder := &fakeGeocoder{handler: func(query string) (geocode.Location, error) {
+		return geocode.Location{Latitude: 43.65, Longitude: -79.38, DisplayName: query, ConciseAddress: query}, nil
+	}}
+
+	output, err := Run(context.Background(), Input{
+		Payload: api.SharePayload{Url: strPtr("https://www.instagram.com/p/WebsiteParallel/"), Text: &captionText},
+	}, Deps{Fetcher: &fakeFetcher{}, WebsiteFetcher: websiteFetcher, Geocoder: geocoder})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if len(output.Extractions) != 2 {
+		t.Fatalf("extractions = %d, want 2: %+v", len(output.Extractions), output.Extractions)
+	}
+	if websiteFetcher.maxConcurrent < 2 || websiteFetcher.maxConcurrent > maxWebsiteFetchConcurrency {
+		t.Errorf("max concurrent website fetches = %d, want 2..%d", websiteFetcher.maxConcurrent, maxWebsiteFetchConcurrency)
+	}
+}
+
+func TestRunPlacesFallbackPlansConcurrently(t *testing.T) {
+	captionText := "1. Wrong One\n2. Wrong Two"
+	geocoder := &fakeGeocoder{err: geocode.ErrNoResult}
+	placesSearcher := &fakePlacesSearcher{
+		delay: 25 * time.Millisecond,
+		handler: func(query string) ([]places.Place, error) {
+			lower := strings.ToLower(query)
+			switch {
+			case strings.Contains(lower, "wrong one"):
+				return []places.Place{{Name: "Wrong One", Address: "1 First St, Toronto, ON", Latitude: 43.65, Longitude: -79.38}}, nil
+			case strings.Contains(lower, "wrong two"):
+				return []places.Place{{Name: "Wrong Two", Address: "2 Second St, Toronto, ON", Latitude: 43.66, Longitude: -79.39}}, nil
+			}
+			return nil, nil
+		},
+	}
+
+	output, err := Run(context.Background(), Input{
+		Payload: api.SharePayload{Url: strPtr("https://www.instagram.com/p/PlacesParallel/"), Text: &captionText},
+	}, Deps{Fetcher: &fakeFetcher{}, Geocoder: geocoder, Places: placesSearcher})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if len(output.Extractions) != 2 {
+		t.Fatalf("extractions = %d, want 2: %+v", len(output.Extractions), output.Extractions)
+	}
+	if output.Extractions[0].RestaurantName != "Wrong One" || output.Extractions[1].RestaurantName != "Wrong Two" {
+		t.Errorf("extractions order = %+v, want Wrong One then Wrong Two", output.Extractions)
+	}
+	if placesSearcher.maxConcurrent < 2 || placesSearcher.maxConcurrent > maxPlacesFetchConcurrency {
+		t.Errorf("max concurrent Places searches = %d, want 2..%d", placesSearcher.maxConcurrent, maxPlacesFetchConcurrency)
 	}
 }
 

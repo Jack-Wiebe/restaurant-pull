@@ -5,7 +5,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestExtractProfileHandles(t *testing.T) {
@@ -84,15 +87,22 @@ func TestParseProfileEmbedHTMLFindsIdentityAndCaptions(t *testing.T) {
 }
 
 func TestProfileClientFetchesPageAndEmbed(t *testing.T) {
+	var mu sync.Mutex
 	var gotPagePath, gotEmbedPath, gotUA string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
 		gotUA = r.Header.Get("User-Agent")
 		switch r.URL.Path {
 		case "/jssteakfrites/":
 			gotPagePath = r.URL.Path
-			_, _ = w.Write([]byte(`<html><head><title>J&#039;s Steak Frites (@jssteakfrites) • Instagram photos and videos</title></head></html>`))
 		case "/jssteakfrites/embed/":
 			gotEmbedPath = r.URL.Path
+		}
+		mu.Unlock()
+		switch r.URL.Path {
+		case "/jssteakfrites/":
+			_, _ = w.Write([]byte(`<html><head><title>J&#039;s Steak Frites (@jssteakfrites) • Instagram photos and videos</title></head></html>`))
+		case "/jssteakfrites/embed/":
 			_, _ = w.Write([]byte(`<script>\"full_name\":\"J's Steak Frites\"</script>`))
 		default:
 			http.NotFound(w, r)
@@ -110,14 +120,60 @@ func TestProfileClientFetchesPageAndEmbed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FetchProfile() error = %v", err)
 	}
-	if gotPagePath != "/jssteakfrites/" || gotEmbedPath != "/jssteakfrites/embed/" {
-		t.Errorf("paths = %q/%q", gotPagePath, gotEmbedPath)
+	mu.Lock()
+	pagePath, embedPath, ua := gotPagePath, gotEmbedPath, gotUA
+	mu.Unlock()
+	if pagePath != "/jssteakfrites/" || embedPath != "/jssteakfrites/embed/" {
+		t.Errorf("paths = %q/%q", pagePath, embedPath)
 	}
-	if gotUA != "restaurant-pull-test/0.1" {
-		t.Errorf("User-Agent = %q", gotUA)
+	if ua != "restaurant-pull-test/0.1" {
+		t.Errorf("User-Agent = %q", ua)
 	}
 	if profile.FullName != "J's Steak Frites" {
 		t.Errorf("FullName = %q", profile.FullName)
+	}
+}
+
+func TestProfileClientFetchesPageAndEmbedConcurrently(t *testing.T) {
+	var active, maxConcurrent int32
+	var readyOnce sync.Once
+	ready := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		current := atomic.AddInt32(&active, 1)
+		for {
+			previous := atomic.LoadInt32(&maxConcurrent)
+			if current <= previous || atomic.CompareAndSwapInt32(&maxConcurrent, previous, current) {
+				break
+			}
+		}
+		if current == 2 {
+			readyOnce.Do(func() { close(ready) })
+		}
+		select {
+		case <-ready:
+		case <-time.After(250 * time.Millisecond):
+		}
+		atomic.AddInt32(&active, -1)
+		if strings.HasSuffix(r.URL.Path, "/embed/") {
+			_, _ = w.Write([]byte(`<script>\"full_name\":\"J's Steak Frites\"</script>`))
+			return
+		}
+		_, _ = w.Write([]byte(`<html><head><title>J&#039;s Steak Frites (@jssteakfrites) • Instagram photos and videos</title></head></html>`))
+	}))
+	defer server.Close()
+
+	client := NewProfileClient("test")
+	client.BaseURL = server.URL
+	client.HTTPClient = server.Client()
+	profile, err := client.FetchProfile(context.Background(), "jssteakfrites")
+	if err != nil {
+		t.Fatalf("FetchProfile() error = %v", err)
+	}
+	if profile.FullName != "J's Steak Frites" {
+		t.Errorf("FullName = %q", profile.FullName)
+	}
+	if got := atomic.LoadInt32(&maxConcurrent); got != 2 {
+		t.Errorf("max concurrent page/embed requests = %d, want 2", got)
 	}
 }
 
@@ -138,6 +194,44 @@ func TestProfileClientToleratesOnePageFailure(t *testing.T) {
 	}
 	if profile.FullName != "Embed Only Name" {
 		t.Errorf("FullName = %q", profile.FullName)
+	}
+}
+
+func TestProfileClientCachesProfileAndClearCache(t *testing.T) {
+	var calls int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&calls, 1)
+		if strings.HasSuffix(r.URL.Path, "/embed/") {
+			_, _ = w.Write([]byte(`<script>\"full_name\":\"J's Steak Frites\"</script>`))
+			return
+		}
+		_, _ = w.Write([]byte(`<html><head><title>J&#039;s Steak Frites (@jssteakfrites) • Instagram photos and videos</title></head></html>`))
+	}))
+	defer server.Close()
+
+	client := NewProfileClient("restaurant-pull-test/0.1")
+	client.BaseURL = server.URL
+	client.HTTPClient = server.Client()
+	profile, err := client.FetchProfile(context.Background(), "jssteakfrites")
+	if err != nil {
+		t.Fatalf("FetchProfile() error = %v", err)
+	}
+	if profile.FullName != "J's Steak Frites" {
+		t.Errorf("FullName = %q", profile.FullName)
+	}
+	callCount := atomic.LoadInt32(&calls)
+	if _, err := client.FetchProfile(context.Background(), "@JSSTEAKFRITES"); err != nil {
+		t.Fatalf("second FetchProfile() error = %v", err)
+	}
+	if got := atomic.LoadInt32(&calls); got != callCount {
+		t.Errorf("server calls after cached fetch = %d, want %d", got, callCount)
+	}
+	client.ClearCache()
+	if _, err := client.FetchProfile(context.Background(), "jssteakfrites"); err != nil {
+		t.Fatalf("post-clear FetchProfile() error = %v", err)
+	}
+	if got := atomic.LoadInt32(&calls); got <= callCount {
+		t.Errorf("server calls after ClearCache = %d, want > %d", got, callCount)
 	}
 }
 

@@ -199,6 +199,36 @@ func TestNominatimConciseAddressTownFallback(t *testing.T) {
 	}
 }
 
+func TestNominatimCachesGeocodeAndClearCache(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		_, _ = w.Write([]byte(`[{"lat":"43.65","lon":"-79.38","display_name":"Some Place, 99 King St W, Toronto, ON"}]`))
+	}))
+	defer server.Close()
+	client := NewNominatimClient(server.URL, "test")
+	client.HTTPClient = server.Client()
+	client.MinInterval = 0
+	first, err := client.Geocode(context.Background(), "Some Place Toronto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := client.Geocode(context.Background(), "  some place toronto  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Latitude != second.Latitude || calls != 1 {
+		t.Errorf("cache miss or mismatch: first=%+v second=%+v calls=%d", first, second, calls)
+	}
+	client.ClearCache()
+	if _, err := client.Geocode(context.Background(), "Some Place Toronto"); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 {
+		t.Errorf("calls after ClearCache = %d, want 2", calls)
+	}
+}
+
 func TestNominatimConciseAddressFallsBackToDisplayName(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`[{"lat":"43.65","lon":"-79.38","display_name":"Some Place, 99 King St W, Toronto, ON"}]`))

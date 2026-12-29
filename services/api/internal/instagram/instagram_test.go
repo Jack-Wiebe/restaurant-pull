@@ -162,6 +162,39 @@ func TestParseCaptionHTMLUnescapesJSWrapper(t *testing.T) {
 	}
 }
 
+func TestEmbedFetcherCachesPostAndClearCache(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		_, _ = w.Write([]byte(`<span class="UsernameText">notte.ristorante</span><script>{"edge_media_to_caption":{"edges":[{"node":{"text":"9 Church Street, Toronto"}}]}}</script>`))
+	}))
+	defer server.Close()
+
+	fetcher := NewEmbedFetcher("restaurant-pull-test/0.1")
+	fetcher.BaseURL = server.URL
+	fetcher.HTTPClient = server.Client()
+	content, err := fetcher.FetchPost(context.Background(), "https://www.instagram.com/p/CacheTest/")
+	if err != nil {
+		t.Fatalf("FetchPost() error = %v", err)
+	}
+	if content.Caption != "9 Church Street, Toronto" || content.AuthorHandle != "notte.ristorante" {
+		t.Errorf("content = %+v", content)
+	}
+	if _, err := fetcher.FetchPost(context.Background(), "https://www.instagram.com/p/CacheTest/"); err != nil {
+		t.Fatalf("second FetchPost() error = %v", err)
+	}
+	if calls != 1 {
+		t.Errorf("server calls = %d, want 1 with cache", calls)
+	}
+	fetcher.ClearCache()
+	if _, err := fetcher.FetchPost(context.Background(), "https://www.instagram.com/p/CacheTest/"); err != nil {
+		t.Fatalf("post-clear FetchPost() error = %v", err)
+	}
+	if calls != 2 {
+		t.Errorf("server calls after ClearCache = %d, want 2", calls)
+	}
+}
+
 func TestParsePostHTMLFindsCaptionAndAuthorHandle(t *testing.T) {
 	html := []byte(`<html><body>
 		<span class="UsernameText">notte.ristorante</span>

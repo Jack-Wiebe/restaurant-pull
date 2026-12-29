@@ -15,6 +15,7 @@ import (
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/geocode"
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/httpapi"
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/instagram"
+	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/places"
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/store"
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/website"
 )
@@ -50,6 +51,11 @@ func main() {
 		envOrDefault("WEB_USER_AGENT", "restaurant-pull-local-test-bench/0.1"),
 		"User-Agent used for external website and profile fetches",
 	)
+	googlePlacesAPIKey := flag.String(
+		"google-places-api-key",
+		envOrDefault("GOOGLE_PLACES_API_KEY", ""),
+		"optional Google Places API key for unresolved restaurant name/city fallback",
+	)
 	flag.Parse()
 
 	catalog, err := fixtures.Load(*fixturesDir)
@@ -65,14 +71,19 @@ func main() {
 	profileFetcher := instagram.NewProfileClient(*instagramUserAgent)
 	websiteFetcher := website.NewClient(*webUserAgent)
 	geocoder := geocode.NewNominatimClient(*nominatimURL, *nominatimUserAgent)
+	apiOptions := []httpapi.Option{
+		httpapi.WithFetcher(fetcher),
+		httpapi.WithProfileFetcher(profileFetcher),
+		httpapi.WithWebsiteFetcher(websiteFetcher),
+		httpapi.WithGeocoder(geocoder),
+	}
+	if *googlePlacesAPIKey != "" {
+		apiOptions = append(apiOptions, httpapi.WithPlacesSearcher(places.NewClient(*googlePlacesAPIKey, *webUserAgent)))
+		log.Printf("Optional Google Places fallback enabled for unresolved name/city candidates")
+	}
 	server := &http.Server{
-		Addr: *addr,
-		Handler: httpapi.NewHandler(httpapi.New(catalog, st,
-			httpapi.WithFetcher(fetcher),
-			httpapi.WithProfileFetcher(profileFetcher),
-			httpapi.WithWebsiteFetcher(websiteFetcher),
-			httpapi.WithGeocoder(geocoder),
-		)),
+		Addr:              *addr,
+		Handler:           httpapi.NewHandler(httpapi.New(catalog, st, apiOptions...)),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

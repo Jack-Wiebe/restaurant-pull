@@ -14,6 +14,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/cache"
 )
 
 // ErrUnsupportedURL indicates the input is not a public Instagram post, reel, or profile URL.
@@ -124,6 +126,7 @@ type EmbedFetcher struct {
 	UserAgent  string
 	HTTPClient *http.Client
 	MaxBytes   int64
+	cache      *cache.Cache[string, PostContent]
 }
 
 // NewEmbedFetcher creates a fetcher with conservative local defaults.
@@ -136,6 +139,14 @@ func NewEmbedFetcher(userAgent string) *EmbedFetcher {
 		UserAgent:  userAgent,
 		HTTPClient: &http.Client{Timeout: 10 * time.Second},
 		MaxBytes:   2 << 20,
+		cache:      cache.New[string, PostContent](128, 10*time.Minute),
+	}
+}
+
+// ClearCache clears cached post metadata.
+func (f *EmbedFetcher) ClearCache() {
+	if f != nil {
+		f.cache.Clear()
 	}
 }
 
@@ -156,6 +167,10 @@ func (f *EmbedFetcher) FetchPost(ctx context.Context, rawURL string) (PostConten
 	}
 	if parsed.Kind == "profile" {
 		return PostContent{}, &FetchError{Reason: "profile URLs do not have a caption"}
+	}
+	cacheKey := parsed.CanonicalURL
+	if cached, ok := f.cache.Get(cacheKey); ok {
+		return cached, nil
 	}
 
 	baseURL := strings.TrimRight(f.BaseURL, "/")
@@ -204,6 +219,7 @@ func (f *EmbedFetcher) FetchPost(ctx context.Context, rawURL string) (PostConten
 	if err != nil {
 		return PostContent{}, &FetchError{Reason: err.Error()}
 	}
+	f.cache.Set(cacheKey, content)
 	return content, nil
 }
 

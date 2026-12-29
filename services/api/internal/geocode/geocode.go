@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/cache"
 )
 
 // ErrNoResult means the geocoder returned no matching location.
@@ -44,6 +46,7 @@ type NominatimClient struct {
 	lastRequest time.Time
 	now         func() time.Time
 	sleep       func(context.Context, time.Duration) error
+	cache       *cache.Cache[string, Location]
 }
 
 // NewNominatimClient builds a client with sensible local defaults.
@@ -62,6 +65,14 @@ func NewNominatimClient(baseURL, userAgent string) *NominatimClient {
 		MinInterval: time.Second,
 		now:         time.Now,
 		sleep:       sleepContext,
+		cache:       cache.New[string, Location](512, time.Hour),
+	}
+}
+
+// ClearCache clears cached geocoding results.
+func (c *NominatimClient) ClearCache() {
+	if c != nil {
+		c.cache.Clear()
 	}
 }
 
@@ -78,8 +89,13 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 
 // Geocode resolves an address to a single best location.
 func (c *NominatimClient) Geocode(ctx context.Context, address string) (Location, error) {
-	if strings.TrimSpace(address) == "" {
+	address = strings.TrimSpace(address)
+	if address == "" {
 		return Location{}, errors.New("address is required for geocoding")
+	}
+	cacheKey := strings.ToLower(address)
+	if cached, ok := c.cache.Get(cacheKey); ok {
+		return cached, nil
 	}
 
 	c.mu.Lock()
@@ -114,7 +130,7 @@ func (c *NominatimClient) Geocode(ctx context.Context, address string) (Location
 		userAgent = "restaurant-pull-local-test-bench/0.1"
 	}
 
-	endpoint := baseURL + "/search?format=jsonv2&limit=1&addressdetails=1&q=" + url.QueryEscape(strings.TrimSpace(address))
+	endpoint := baseURL + "/search?format=jsonv2&limit=1&addressdetails=1&q=" + url.QueryEscape(address)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return Location{}, fmt.Errorf("build geocoding request: %w", err)
@@ -170,12 +186,14 @@ func (c *NominatimClient) Geocode(ctx context.Context, address string) (Location
 	if concise == "" {
 		concise = displayName
 	}
-	return Location{
+	location := Location{
 		Latitude:       lat,
 		Longitude:      lon,
 		DisplayName:    displayName,
 		ConciseAddress: concise,
-	}, nil
+	}
+	c.cache.Set(cacheKey, location)
+	return location, nil
 }
 
 type nominatimAddress struct {

@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/api"
@@ -17,17 +19,22 @@ import (
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/geocode"
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/instagram"
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/naming"
+	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/places"
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/website"
 )
 
 const (
-	maxRestaurantResults      = 10
-	maxProfileHandles         = maxRestaurantResults
-	maxWebsiteLinks           = 3
-	maxWebsitePages           = 6
-	maxLocationPagesPerSite   = 3
-	maxGeocodeAttemptsPerTier = 10
-	maxHintsPerCandidate      = 3
+	maxRestaurantResults       = 10
+	maxProfileHandles          = maxRestaurantResults
+	maxProfileFetchConcurrency = 4
+	maxWebsiteLinks            = 3
+	maxWebsitePages            = 6
+	maxWebsiteFetchConcurrency = 3
+	maxLocationPagesPerSite    = 3
+	maxGeocodeAttemptsPerTier  = 15
+	maxPlacesQueriesPerTier    = 6
+	maxPlacesFetchConcurrency  = 3
+	maxHintsPerCandidate       = 3
 )
 
 var errGeocodeBudget = errors.New("geocoding attempt limit reached")
@@ -59,6 +66,7 @@ type Deps struct {
 	ProfileFetcher ProfileFetcher
 	WebsiteFetcher WebsiteFetcher
 	Geocoder       Geocoder
+	Places         places.Searcher
 }
 
 // ValidationError is a client input error with a stable code.
@@ -580,17 +588,41 @@ func Run(ctx context.Context, input Input, deps Deps) (Output, error) {
 		} else {
 			hints := caption.CityHints(append([]string{captionText}, profileHintTexts...)...)
 			results, unresolved, errorsSeen := runNameCityTier(ctx, deps.Geocoder, tier3Names, hints)
+			totalResults := len(results)
 			added, duplicates := collector.addAll(results)
-			if len(results) > 0 {
+			placesResolved := 0
+			if deps.Places != nil && len(unresolved) > 0 {
+				placeResults, remaining, placeErrors := runPlacesFallback(ctx, deps.Places, unresolved, hints)
+				if len(placeResults) > 0 {
+					primaryAdded, primaryDuplicates := collector.addAll(placeResults)
+					added += primaryAdded
+					duplicates += primaryDuplicates
+					totalResults += len(placeResults)
+					placesResolved = len(placeResults)
+				}
+				unresolved = remaining
+				errorsSeen = append(errorsSeen, placeErrors...)
+			}
+			if totalResults > 0 {
 				evidenceProfile = appendEvidence(evidenceProfile, api.EvidenceTypeNameCitySearch)
-				summary := fmt.Sprintf("Name/city search: %d restaurant candidate(s) (%d new, %d duplicate)", len(results), added, duplicates)
+				summary := fmt.Sprintf("Name/city search: %d restaurant candidate(s) (%d new, %d duplicate)", totalResults, added, duplicates)
+				if placesResolved > 0 {
+					summary += fmt.Sprintf("; %d via Places fallback", placesResolved)
+				}
 				if len(unresolved) > 0 {
 					summary += "; unresolved: " + strings.Join(limitStrings(unresolved, 6), ", ")
+					if deps.Places == nil {
+						summary += " (Places fallback not configured)"
+					}
 				}
 				searchStage = realStage(api.SearchNameCity, api.StageStatusSucceeded, summary)
 			} else {
 				if len(unresolved) > 0 {
-					searchStage = realStage(api.SearchNameCity, api.StageStatusFailed, "Name/city search found no result for: "+strings.Join(limitStrings(unresolved, 6), ", "))
+					summary := "Name/city search found no result for: " + strings.Join(limitStrings(unresolved, 6), ", ")
+					if deps.Places == nil {
+						summary += " (Places fallback not configured)"
+					}
+					searchStage = realStage(api.SearchNameCity, api.StageStatusFailed, summary)
 				} else {
 					if len(errorsSeen) == 0 {
 						errorsSeen = []string{"no name/city result"}
@@ -666,16 +698,58 @@ type profileTierOutcome struct {
 	notes          []string
 }
 
+type profileFetchResult struct {
+	profile instagram.Profile
+	err     error
+}
+
+func fetchProfilesConcurrently(ctx context.Context, fetcher ProfileFetcher, handles []string) []profileFetchResult {
+	results := make([]profileFetchResult, len(handles))
+	if len(handles) == 0 {
+		return results
+	}
+	if fetcher == nil {
+		for i := range results {
+			results[i].err = errors.New("profile fetcher is not configured")
+		}
+		return results
+	}
+	workers := len(handles)
+	if workers > maxProfileFetchConcurrency {
+		workers = maxProfileFetchConcurrency
+	}
+	jobs := make(chan int)
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for index := range jobs {
+				profile, err := fetcher.FetchProfile(ctx, handles[index])
+				results[index] = profileFetchResult{profile: profile, err: err}
+			}
+		}()
+	}
+	for index := range handles {
+		jobs <- index
+	}
+	close(jobs)
+	wg.Wait()
+	return results
+}
+
 func runProfileTier(ctx context.Context, deps Deps, handles []string, captionText string, inferredHandles map[string]bool, captionPartialCandidates []caption.AddressCandidate) profileTierOutcome {
 	outcome := profileTierOutcome{namesByHandle: map[string]string{}, ignoredHandles: map[string]bool{}}
 	seenCandidates := []candidateOption{}
+	fetchedProfiles := fetchProfilesConcurrently(ctx, deps.ProfileFetcher, handles)
 
-	for _, handle := range handles {
-		profile, err := deps.ProfileFetcher.FetchProfile(ctx, handle)
-		if err != nil {
-			outcome.errors = append(outcome.errors, err.Error())
+	for index, handle := range handles {
+		fetchResult := fetchedProfiles[index]
+		if fetchResult.err != nil {
+			outcome.errors = append(outcome.errors, fetchResult.err.Error())
 			continue
 		}
+		profile := fetchResult.profile
 		profileName := strings.TrimSpace(profile.FullName)
 		if !naming.IsValidRestaurantName(profileName) {
 			if profileName != "" {
@@ -784,6 +858,46 @@ type websiteTierOutcome struct {
 	errors   []string
 }
 
+type websiteFetchResult struct {
+	page website.Page
+	err  error
+}
+
+func fetchWebsitePagesConcurrently(ctx context.Context, fetcher WebsiteFetcher, urls []string) []websiteFetchResult {
+	results := make([]websiteFetchResult, len(urls))
+	if len(urls) == 0 {
+		return results
+	}
+	if fetcher == nil {
+		for i := range results {
+			results[i].err = errors.New("website fetcher is not configured")
+		}
+		return results
+	}
+	workers := len(urls)
+	if workers > maxWebsiteFetchConcurrency {
+		workers = maxWebsiteFetchConcurrency
+	}
+	jobs := make(chan int)
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for index := range jobs {
+				page, err := fetcher.FetchPage(ctx, urls[index])
+				results[index] = websiteFetchResult{page: page, err: err}
+			}
+		}()
+	}
+	for index := range urls {
+		jobs <- index
+	}
+	close(jobs)
+	wg.Wait()
+	return results
+}
+
 func runWebsiteTier(ctx context.Context, deps Deps, links []string, captionText, preferredName string) websiteTierOutcome {
 	outcome := websiteTierOutcome{}
 	seenCandidates := []candidateOption{}
@@ -798,6 +912,7 @@ func runWebsiteTier(ctx context.Context, deps Deps, links []string, captionText,
 		outcome.names = append(outcome.names, name)
 	}
 
+	initialLinks := make([]string, 0, len(links))
 	for _, link := range links {
 		if fetchedPages >= maxWebsitePages {
 			break
@@ -808,16 +923,20 @@ func runWebsiteTier(ctx context.Context, deps Deps, links []string, captionText,
 		}
 		visited[link] = true
 		fetchedPages++
-		page, err := deps.WebsiteFetcher.FetchPage(ctx, link)
-		if err != nil {
-			outcome.errors = append(outcome.errors, fmt.Sprintf("%s: %v", shortenURL(link), err))
+		initialLinks = append(initialLinks, link)
+	}
+	initialResults := fetchWebsitePagesConcurrently(ctx, deps.WebsiteFetcher, initialLinks)
+	for index, link := range initialLinks {
+		pageResult := initialResults[index]
+		if pageResult.err != nil {
+			outcome.errors = append(outcome.errors, fmt.Sprintf("%s: %v", shortenURL(link), pageResult.err))
 			continue
 		}
+		page := pageResult.page
 
-		pages := []website.Page{page}
-		followed := 0
+		locationLinks := make([]string, 0, maxLocationPagesPerSite)
 		for _, locationLink := range website.LocationPageLinks(page) {
-			if followed >= maxLocationPagesPerSite || fetchedPages >= maxWebsitePages {
+			if len(locationLinks) >= maxLocationPagesPerSite || fetchedPages >= maxWebsitePages {
 				break
 			}
 			if visited[locationLink] {
@@ -825,13 +944,17 @@ func runWebsiteTier(ctx context.Context, deps Deps, links []string, captionText,
 			}
 			visited[locationLink] = true
 			fetchedPages++
-			followed++
-			locationPage, err := deps.WebsiteFetcher.FetchPage(ctx, locationLink)
-			if err != nil {
-				outcome.errors = append(outcome.errors, fmt.Sprintf("%s: %v", shortenURL(locationLink), err))
+			locationLinks = append(locationLinks, locationLink)
+		}
+		pages := []website.Page{page}
+		locationResults := fetchWebsitePagesConcurrently(ctx, deps.WebsiteFetcher, locationLinks)
+		for locationIndex, locationLink := range locationLinks {
+			locationResult := locationResults[locationIndex]
+			if locationResult.err != nil {
+				outcome.errors = append(outcome.errors, fmt.Sprintf("%s: %v", shortenURL(locationLink), locationResult.err))
 				continue
 			}
-			pages = append(pages, locationPage)
+			pages = append(pages, locationResult.page)
 		}
 
 		filtered := make([]candidateOption, 0, 4)
@@ -912,6 +1035,7 @@ type nameCityPlan struct {
 	displayName string
 	primary     nameCityQuery
 	alternates  []nameCityQuery
+	region      []nameCityQuery
 	lastErr     error
 }
 
@@ -981,8 +1105,8 @@ func runNameCityTier(ctx context.Context, geocoder Geocoder, names, hints []stri
 		}
 		tryQuery(i, plans[i].primary)
 	}
-	// Phase 2: try alternate name forms (possessive-stripped, comma aliases)
-	// fairly across unresolved candidates.
+	// Phase 2: try alternate name forms (possessive-stripped, comma aliases,
+	// Barbeque/BBQ aliases) fairly across unresolved candidates.
 	for altIndex := 0; !exhausted; altIndex++ {
 		attempted := false
 		for i := range plans {
@@ -991,6 +1115,24 @@ func runNameCityTier(ctx context.Context, geocoder Geocoder, names, hints []stri
 			}
 			attempted = true
 			tryQuery(i, plans[i].alternates[altIndex])
+			if exhausted {
+				break
+			}
+		}
+		if !attempted {
+			break
+		}
+	}
+	// Phase 3: allow validated GTA/out-of-Toronto name matches by retrying
+	// with Ontario instead of the caption city hint.
+	for regionIndex := 0; !exhausted; regionIndex++ {
+		attempted := false
+		for i := range plans {
+			if resolved[i] || regionIndex >= len(plans[i].region) {
+				continue
+			}
+			attempted = true
+			tryQuery(i, plans[i].region[regionIndex])
 			if exhausted {
 				break
 			}
@@ -1028,45 +1170,128 @@ func buildNameCityPlan(name, hint string) (nameCityPlan, bool) {
 	if preserve == "" {
 		return nameCityPlan{}, false
 	}
-	plan := nameCityPlan{displayName: displayName}
-	seenQueries := map[string]bool{}
-	addQuery := func(list *[]nameCityQuery, variantName, resultName string, withHint bool) {
+
+	type queryOption struct {
+		variantName string
+		resultName  string
+	}
+	options := make([]queryOption, 0, 6)
+	seenOptions := map[string]bool{}
+	addOption := func(variantName, resultName string) {
 		variantName = strings.TrimSpace(variantName)
-		if variantName == "" {
+		resultName = strings.TrimSpace(resultName)
+		if variantName == "" || resultName == "" {
 			return
 		}
-		query := variantName
-		if withHint && hint != "" {
+		key := strings.ToLower(variantName) + "|" + resultName
+		if seenOptions[key] {
+			return
+		}
+		seenOptions[key] = true
+		options = append(options, queryOption{variantName: variantName, resultName: resultName})
+	}
+	addAliasVariants := func(variantName, resultName string) {
+		for _, alias := range nameAliasVariants(variantName) {
+			addOption(alias, resultName)
+		}
+	}
+
+	components := commaComponents(displayName)
+	if len(components) > 0 {
+		// Comma-separated list entries often hold "Restaurant, Plaza/Location";
+		// try component names before the combined phrase.
+		for _, component := range components {
+			componentPreserve := normalizeQueryName(component, true)
+			componentStripped := namesForQuery(component)
+			if componentPreserve == "" {
+				continue
+			}
+			addOption(componentPreserve, component)
+			addAliasVariants(componentPreserve, component)
+			if componentStripped != "" && !strings.EqualFold(componentStripped, componentPreserve) {
+				addOption(componentStripped, component)
+			}
+		}
+		addOption(preserve, displayName)
+		addAliasVariants(preserve, displayName)
+		if stripped != "" && !strings.EqualFold(stripped, preserve) {
+			addOption(stripped, displayName)
+		}
+	} else {
+		// For names with known synonyms, try the canonical alias first.
+		aliases := nameAliasVariants(preserve)
+		if len(aliases) > 0 {
+			for _, alias := range aliases {
+				addOption(alias, displayName)
+			}
+			addOption(preserve, displayName)
+		} else {
+			addOption(preserve, displayName)
+		}
+		if stripped != "" && !strings.EqualFold(stripped, preserve) {
+			addOption(stripped, displayName)
+		}
+	}
+	if len(options) == 0 {
+		return nameCityPlan{}, false
+	}
+
+	plan := nameCityPlan{displayName: displayName}
+	seenQueries := map[string]bool{}
+	primaryOption := options[0]
+	plan.primary = nameCityQuery{
+		query:       primaryOption.variantName,
+		variantName: primaryOption.variantName,
+		displayName: primaryOption.resultName,
+	}
+	if hint != "" {
+		plan.primary.query += " " + hint
+	}
+	seenQueries[strings.ToLower(plan.primary.query)] = true
+
+	for _, option := range options[1:] {
+		query := option.variantName
+		if hint != "" {
 			query += " " + hint
 		}
 		key := strings.ToLower(query)
 		if seenQueries[key] {
-			return
-		}
-		seenQueries[key] = true
-		*list = append(*list, nameCityQuery{query: query, variantName: variantName, displayName: resultName})
-	}
-	plan.primary = nameCityQuery{query: preserve, variantName: preserve, displayName: displayName}
-	if hint != "" {
-		plan.primary.query = preserve + " " + hint
-	}
-	seenQueries[strings.ToLower(plan.primary.query)] = true
-
-	if stripped != "" && !strings.EqualFold(stripped, preserve) {
-		addQuery(&plan.alternates, stripped, displayName, hint != "")
-	}
-	for _, component := range commaComponents(displayName) {
-		componentPreserve := normalizeQueryName(component, true)
-		componentStripped := namesForQuery(component)
-		if componentPreserve == "" || strings.EqualFold(componentPreserve, preserve) {
 			continue
 		}
-		addQuery(&plan.alternates, componentPreserve, component, hint != "")
-		if componentStripped != "" && !strings.EqualFold(componentStripped, componentPreserve) {
-			addQuery(&plan.alternates, componentStripped, component, hint != "")
+		seenQueries[key] = true
+		plan.alternates = append(plan.alternates, nameCityQuery{
+			query:       query,
+			variantName: option.variantName,
+			displayName: option.resultName,
+		})
+	}
+	for _, option := range options {
+		query := option.variantName + " Ontario"
+		key := strings.ToLower(query)
+		if seenQueries[key] {
+			continue
 		}
+		seenQueries[key] = true
+		plan.region = append(plan.region, nameCityQuery{
+			query:       query,
+			variantName: option.variantName,
+			displayName: option.resultName,
+		})
 	}
 	return plan, true
+}
+
+var barbecuePattern = regexp.MustCompile(`(?i)\b(?:barbeque|barbecue)\b`)
+
+func nameAliasVariants(name string) []string {
+	if !barbecuePattern.MatchString(name) {
+		return nil
+	}
+	aliased := strings.Join(strings.Fields(barbecuePattern.ReplaceAllString(name, "BBQ")), " ")
+	if !strings.EqualFold(aliased, name) {
+		return []string{aliased}
+	}
+	return nil
 }
 
 func normalizeQueryName(value string, preserveApostrophe bool) string {
@@ -1114,18 +1339,21 @@ func commaComponents(value string) []string {
 }
 
 func nameCityResultMatches(variantName string, location geocode.Location) bool {
-	queryCompact := compactIdentity(variantName)
-	if queryCompact == "" {
-		return true
-	}
 	displayName := strings.TrimSpace(location.DisplayName)
 	if displayName == "" {
 		// Some unit-test fakes only provide concise addresses; real Nominatim
 		// responses always include display_name for name validation.
 		return true
 	}
-	resultName := naming.PlaceNameFromDisplayName(displayName)
-	resultCompact := compactIdentity(resultName)
+	return nameResultMatches(variantName, naming.PlaceNameFromDisplayName(displayName))
+}
+
+func nameResultMatches(variantName, resultName string) bool {
+	queryCompact := compactComparableName(variantName)
+	if queryCompact == "" {
+		return true
+	}
+	resultCompact := compactComparableName(resultName)
 	if resultCompact == "" {
 		return false
 	}
@@ -1133,6 +1361,191 @@ func nameCityResultMatches(variantName string, location geocode.Location) bool {
 		return true
 	}
 	return len(queryCompact) >= 4 && strings.Contains(resultCompact, queryCompact)
+}
+
+func compactComparableName(value string) string {
+	compact := compactIdentity(value)
+	compact = strings.ReplaceAll(compact, "barbeque", "bbq")
+	compact = strings.ReplaceAll(compact, "barbecue", "bbq")
+	return compact
+}
+
+type placesPlan struct {
+	displayName string
+	queries     []nameCityQuery
+	resolved    bool
+	lastErr     error
+}
+
+func runPlacesFallback(ctx context.Context, searcher places.Searcher, unresolved, hints []string) ([]resolution, []string, []string) {
+	if searcher == nil || len(unresolved) == 0 {
+		return nil, unresolved, nil
+	}
+	hint := firstHint(hints)
+	plans := make([]placesPlan, 0, len(unresolved))
+	for _, name := range unresolved {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		plans = append(plans, placesPlan{displayName: name, queries: placesSearchQueries(name, hint)})
+	}
+	if len(plans) == 0 {
+		return nil, unresolved, nil
+	}
+
+	workers := len(plans)
+	if workers > maxPlacesFetchConcurrency {
+		workers = maxPlacesFetchConcurrency
+	}
+	var budgetMu sync.Mutex
+	remainingQueries := maxPlacesQueriesPerTier
+	takeBudget := func() bool {
+		budgetMu.Lock()
+		defer budgetMu.Unlock()
+		if remainingQueries <= 0 {
+			return false
+		}
+		remainingQueries--
+		return true
+	}
+
+	planResults := make([]*resolution, len(plans))
+	jobs := make(chan int)
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for index := range jobs {
+				plan := &plans[index]
+				for _, query := range plan.queries {
+					if !takeBudget() {
+						break
+					}
+					found, err := searcher.SearchText(ctx, query.query)
+					if err != nil {
+						plan.lastErr = err
+						continue
+					}
+					matched := false
+					for _, place := range found {
+						if !nameResultMatches(query.variantName, place.Name) {
+							plan.lastErr = errors.New("places result did not match restaurant name")
+							continue
+						}
+						if strings.TrimSpace(place.Address) == "" {
+							continue
+						}
+						if place.Latitude < -90 || place.Latitude > 90 || place.Longitude < -180 || place.Longitude > 180 ||
+							(place.Latitude == 0 && place.Longitude == 0) {
+							continue
+						}
+						planResults[index] = &resolution{
+							restaurantName: query.displayName,
+							address:        place.Address,
+							evidenceType:   api.EvidenceTypeNameCitySearch,
+							location: geocode.Location{
+								Latitude:       place.Latitude,
+								Longitude:      place.Longitude,
+								DisplayName:    place.Name + ", " + place.Address,
+								ConciseAddress: place.Address,
+							},
+							geocoded: true,
+						}
+						plan.resolved = true
+						matched = true
+						break
+					}
+					if matched {
+						break
+					}
+					if plan.lastErr == nil {
+						plan.lastErr = geocode.ErrNoResult
+					}
+				}
+			}
+		}()
+	}
+	for index := range plans {
+		jobs <- index
+	}
+	close(jobs)
+	wg.Wait()
+
+	results := make([]resolution, 0, len(plans))
+	remaining := make([]string, 0, len(plans))
+	errorsSeen := make([]string, 0, len(plans))
+	for index, plan := range plans {
+		if planResults[index] != nil {
+			results = append(results, *planResults[index])
+			continue
+		}
+		remaining = append(remaining, plan.displayName)
+		if plan.lastErr != nil {
+			errorsSeen = append(errorsSeen, fmt.Sprintf("%s (Places): %v", plan.displayName, plan.lastErr))
+		}
+	}
+	return results, remaining, errorsSeen
+}
+
+func placesSearchQueries(name, hint string) []nameCityQuery {
+	displayName := strings.TrimSpace(name)
+	preserve := normalizeQueryName(displayName, true)
+	if preserve == "" {
+		return nil
+	}
+	variants := make([]string, 0, 3)
+	seenVariant := map[string]bool{}
+	addVariant := func(value string) {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			return
+		}
+		key := strings.ToLower(value)
+		if seenVariant[key] {
+			return
+		}
+		seenVariant[key] = true
+		variants = append(variants, value)
+	}
+	addVariant(preserve)
+	stripped := namesForQuery(displayName)
+	if stripped != "" && !strings.EqualFold(stripped, preserve) {
+		addVariant(stripped)
+	}
+	for _, alias := range nameAliasVariants(preserve) {
+		addVariant(alias)
+	}
+
+	queries := make([]nameCityQuery, 0, len(variants)*2)
+	seenQuery := map[string]bool{}
+	addQuery := func(query, variantName string) {
+		query = strings.TrimSpace(query)
+		if query == "" {
+			return
+		}
+		key := strings.ToLower(query)
+		if seenQuery[key] {
+			return
+		}
+		seenQuery[key] = true
+		queries = append(queries, nameCityQuery{query: query, variantName: variantName, displayName: displayName})
+	}
+	if hint != "" {
+		for _, variant := range variants {
+			addQuery(variant+" "+hint, variant)
+		}
+	}
+	for _, variant := range variants {
+		addQuery(variant+" Ontario", variant)
+	}
+	if hint == "" {
+		for _, variant := range variants {
+			addQuery(variant, variant)
+		}
+	}
+	return queries
 }
 
 func resolveCandidates(ctx context.Context, geocoder Geocoder, candidates []candidateOption, hints []string, evidenceType api.EvidenceType, budget *geocodeBudget) ([]resolution, []string) {

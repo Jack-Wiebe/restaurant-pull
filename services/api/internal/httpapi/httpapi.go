@@ -14,6 +14,7 @@ import (
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/api"
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/fixtures"
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/pipeline"
+	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/places"
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/realflow"
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/store"
 	"github.com/google/uuid"
@@ -27,6 +28,7 @@ type Server struct {
 	profileFetcher realflow.ProfileFetcher
 	websiteFetcher realflow.WebsiteFetcher
 	geocoder       realflow.Geocoder
+	placesSearcher places.Searcher
 	now            func() time.Time
 }
 
@@ -51,6 +53,11 @@ func WithWebsiteFetcher(fetcher realflow.WebsiteFetcher) Option {
 // WithGeocoder injects the address geocoder.
 func WithGeocoder(geocoder realflow.Geocoder) Option {
 	return func(s *Server) { s.geocoder = geocoder }
+}
+
+// WithPlacesSearcher injects the optional unresolved-name Places search provider.
+func WithPlacesSearcher(searcher places.Searcher) Option {
+	return func(s *Server) { s.placesSearcher = searcher }
 }
 
 // New creates a Server backed by the given catalog and store.
@@ -127,7 +134,16 @@ func (s *Server) ClearSubmissions(_ context.Context, _ api.ClearSubmissionsReque
 			StatusCode: http.StatusInternalServerError,
 		}, nil
 	}
+	clearResolverCaches(s.fetcher, s.profileFetcher, s.websiteFetcher, s.geocoder, s.placesSearcher)
 	return api.ClearSubmissions204Response{}, nil
+}
+
+func clearResolverCaches(targets ...any) {
+	for _, target := range targets {
+		if clearer, ok := target.(interface{ ClearCache() }); ok {
+			clearer.ClearCache()
+		}
+	}
 }
 
 func (s *Server) CreateSubmission(ctx context.Context, request api.CreateSubmissionRequestObject) (api.CreateSubmissionResponseObject, error) {
@@ -182,6 +198,7 @@ func (s *Server) createRealSubmission(ctx context.Context, body *api.CreateSubmi
 		ProfileFetcher: s.profileFetcher,
 		WebsiteFetcher: s.websiteFetcher,
 		Geocoder:       s.geocoder,
+		Places:         s.placesSearcher,
 	})
 	if err != nil {
 		var validationErr *realflow.ValidationError

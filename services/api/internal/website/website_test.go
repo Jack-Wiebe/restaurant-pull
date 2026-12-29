@@ -141,6 +141,39 @@ func TestClientFetchPageSuccessAndHeaders(t *testing.T) {
 	}
 }
 
+func TestClientCachesPagesAndClearCache(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		_, _ = w.Write([]byte(`<html><head><title>Test Site</title></head><body><p>Visit 7 Carmine St, New York, NY 10014</p></body></html>`))
+	}))
+	defer server.Close()
+
+	client := NewClient("restaurant-pull-test/0.1")
+	client.HTTPClient = server.Client()
+	client.AllowPrivate = true
+	page, err := client.FetchPage(context.Background(), server.URL)
+	if err != nil {
+		t.Fatalf("FetchPage() error = %v", err)
+	}
+	if page.Title != "Test Site" {
+		t.Errorf("Title = %q", page.Title)
+	}
+	if _, err := client.FetchPage(context.Background(), server.URL); err != nil {
+		t.Fatalf("second FetchPage() error = %v", err)
+	}
+	if calls != 1 {
+		t.Errorf("server calls = %d, want 1 with cache", calls)
+	}
+	client.ClearCache()
+	if _, err := client.FetchPage(context.Background(), server.URL); err != nil {
+		t.Fatalf("post-clear FetchPage() error = %v", err)
+	}
+	if calls != 2 {
+		t.Errorf("server calls after ClearCache = %d, want 2", calls)
+	}
+}
+
 func TestClientFetchPageErrorsAndLimits(t *testing.T) {
 	t.Run("private URL blocked", func(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
