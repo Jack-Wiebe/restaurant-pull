@@ -36,5 +36,4 @@ All known unfinished work belongs here: phases, tasks, slices, ideas, and follow
 
 ## Follow-ups
 
-- [ ] Resolve restaurant address from `@handle` / linked profile pages (`linked_profile` evidence path) — found testing `https://www.instagram.com/p/DhOpK6Yskz7/`: caption only mentions `@jssteakfrites`, address lives on restaurant profile/page; needs design/research for handle/profile/website fetch and restaurant identity resolution.
 - [ ] Check whether ReciMe-style native SwiftUI/Kotlin clients need any contract changes once real share payloads/uploads are known — after local test bench smoke.

@@ -154,6 +154,7 @@ components:
         - website
         - image
         - audio
+        - name_city_search
     SubmissionStatus:
       type: string
       enum:
@@ -178,6 +179,9 @@ components:
         - fetch_caption
         - classify_evidence
         - extract_candidate
+        - fetch_profile
+        - fetch_website
+        - search_name_city
         - resolve_restaurant
         - geocode
         - create_pin

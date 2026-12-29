@@ -30,6 +30,7 @@ describe("SimulatorForm", () => {
     );
     expect(screen.getByRole("checkbox", { name: "image" })).toBeChecked();
     expect(screen.getByRole("checkbox", { name: "caption" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "name_city_search" })).toBeInTheDocument();
     const image = screen.getByRole("img", { name: "Fixture storefront image" });
     expect(image).toHaveAttribute(
       "src",

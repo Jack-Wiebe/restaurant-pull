@@ -126,9 +126,9 @@ export function TestBench({
         <h1>Restaurant Pull</h1>
         <p className="subtitle">
           Simulate fixture-backed shares or submit a real public Instagram URL
-          for caption fetch, deterministic extraction, and OpenStreetMap
-          geocoding. Fixture outputs remain mock data; Real Share outputs are
-          labeled by provenance.
+          for caption fetch, deterministic extraction, linked-profile/website
+          fallbacks, and OpenStreetMap geocoding. Fixture outputs remain mock
+          data; Real Share outputs are labeled by provenance.
         </p>
       </header>
 

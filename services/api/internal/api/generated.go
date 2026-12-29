@@ -19,11 +19,12 @@ import (
 
 // Defines values for EvidenceType.
 const (
-	EvidenceTypeAudio         EvidenceType = "audio"
-	EvidenceTypeCaption       EvidenceType = "caption"
-	EvidenceTypeImage         EvidenceType = "image"
-	EvidenceTypeLinkedProfile EvidenceType = "linked_profile"
-	EvidenceTypeWebsite       EvidenceType = "website"
+	EvidenceTypeAudio          EvidenceType = "audio"
+	EvidenceTypeCaption        EvidenceType = "caption"
+	EvidenceTypeImage          EvidenceType = "image"
+	EvidenceTypeLinkedProfile  EvidenceType = "linked_profile"
+	EvidenceTypeNameCitySearch EvidenceType = "name_city_search"
+	EvidenceTypeWebsite        EvidenceType = "website"
 )
 
 // Valid indicates whether the value is a known member of the EvidenceType enum.
@@ -36,6 +37,8 @@ func (e EvidenceType) Valid() bool {
 	case EvidenceTypeImage:
 		return true
 	case EvidenceTypeLinkedProfile:
+		return true
+	case EvidenceTypeNameCitySearch:
 		return true
 	case EvidenceTypeWebsite:
 		return true
@@ -111,8 +114,11 @@ const (
 	CreatePin         StageName = "create_pin"
 	ExtractCandidate  StageName = "extract_candidate"
 	FetchCaption      StageName = "fetch_caption"
+	FetchProfile      StageName = "fetch_profile"
+	FetchWebsite      StageName = "fetch_website"
 	Geocode           StageName = "geocode"
 	ResolveRestaurant StageName = "resolve_restaurant"
+	SearchNameCity    StageName = "search_name_city"
 )
 
 // Valid indicates whether the value is a known member of the StageName enum.
@@ -128,9 +134,15 @@ func (e StageName) Valid() bool {
 		return true
 	case FetchCaption:
 		return true
+	case FetchProfile:
+		return true
+	case FetchWebsite:
+		return true
 	case Geocode:
 		return true
 	case ResolveRestaurant:
+		return true
+	case SearchNameCity:
 		return true
 	default:
 		return false

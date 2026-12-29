@@ -15,6 +15,7 @@ export const EVIDENCE_TYPES: EvidenceType[] = [
   "website",
   "image",
   "audio",
+  "name_city_search",
 ];
 
 interface SimulatorFormProps {

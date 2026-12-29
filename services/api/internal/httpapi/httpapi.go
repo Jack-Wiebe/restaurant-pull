@@ -21,11 +21,13 @@ import (
 
 // Server implements the generated strict OpenAPI server interface.
 type Server struct {
-	catalog  *fixtures.Catalog
-	store    *store.Store
-	fetcher  realflow.Fetcher
-	geocoder realflow.Geocoder
-	now      func() time.Time
+	catalog        *fixtures.Catalog
+	store          *store.Store
+	fetcher        realflow.Fetcher
+	profileFetcher realflow.ProfileFetcher
+	websiteFetcher realflow.WebsiteFetcher
+	geocoder       realflow.Geocoder
+	now            func() time.Time
 }
 
 // Option configures optional real-share dependencies.
@@ -34,6 +36,16 @@ type Option func(*Server)
 // WithFetcher injects the Instagram caption fetcher.
 func WithFetcher(fetcher realflow.Fetcher) Option {
 	return func(s *Server) { s.fetcher = fetcher }
+}
+
+// WithProfileFetcher injects the anonymous Instagram profile fetcher.
+func WithProfileFetcher(fetcher realflow.ProfileFetcher) Option {
+	return func(s *Server) { s.profileFetcher = fetcher }
+}
+
+// WithWebsiteFetcher injects the external website fetcher.
+func WithWebsiteFetcher(fetcher realflow.WebsiteFetcher) Option {
+	return func(s *Server) { s.websiteFetcher = fetcher }
 }
 
 // WithGeocoder injects the address geocoder.
@@ -155,7 +167,12 @@ func (s *Server) createFixtureSubmission(body *api.CreateSubmissionRequest) api.
 }
 
 func (s *Server) createRealSubmission(ctx context.Context, body *api.CreateSubmissionRequest) api.CreateSubmissionResponseObject {
-	output, err := realflow.Run(ctx, realflow.Input{Payload: body.Payload}, s.fetcher, s.geocoder)
+	output, err := realflow.Run(ctx, realflow.Input{Payload: body.Payload}, realflow.Deps{
+		Fetcher:        s.fetcher,
+		ProfileFetcher: s.profileFetcher,
+		WebsiteFetcher: s.websiteFetcher,
+		Geocoder:       s.geocoder,
+	})
 	if err != nil {
 		var validationErr *realflow.ValidationError
 		if errors.As(err, &validationErr) {

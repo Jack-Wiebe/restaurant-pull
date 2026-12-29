@@ -21,9 +21,10 @@ var ErrNoResult = errors.New("no geocoding result")
 
 // Location is a geocoded coordinate pair.
 type Location struct {
-	Latitude    float64
-	Longitude   float64
-	DisplayName string
+	Latitude       float64
+	Longitude      float64
+	DisplayName    string
+	ConciseAddress string
 }
 
 // Geocoder converts an address string into coordinates.
@@ -113,7 +114,7 @@ func (c *NominatimClient) Geocode(ctx context.Context, address string) (Location
 		userAgent = "restaurant-pull-local-test-bench/0.1"
 	}
 
-	endpoint := baseURL + "/search?format=jsonv2&limit=1&q=" + url.QueryEscape(strings.TrimSpace(address))
+	endpoint := baseURL + "/search?format=jsonv2&limit=1&addressdetails=1&q=" + url.QueryEscape(strings.TrimSpace(address))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return Location{}, fmt.Errorf("build geocoding request: %w", err)
@@ -140,9 +141,10 @@ func (c *NominatimClient) Geocode(ctx context.Context, address string) (Location
 	}
 
 	var results []struct {
-		Lat         string `json:"lat"`
-		Lon         string `json:"lon"`
-		DisplayName string `json:"display_name"`
+		Lat         string           `json:"lat"`
+		Lon         string           `json:"lon"`
+		DisplayName string           `json:"display_name"`
+		Address     nominatimAddress `json:"address"`
 	}
 	if err := json.Unmarshal(body, &results); err != nil {
 		return Location{}, fmt.Errorf("decode geocoder response: %w", err)
@@ -163,9 +165,68 @@ func (c *NominatimClient) Geocode(ctx context.Context, address string) (Location
 		return Location{}, errors.New("geocoder coordinates out of range")
 	}
 
+	displayName := strings.TrimSpace(results[0].DisplayName)
+	concise := buildConciseAddress(results[0].Address)
+	if concise == "" {
+		concise = displayName
+	}
 	return Location{
-		Latitude:    lat,
-		Longitude:   lon,
-		DisplayName: strings.TrimSpace(results[0].DisplayName),
+		Latitude:       lat,
+		Longitude:      lon,
+		DisplayName:    displayName,
+		ConciseAddress: concise,
 	}, nil
+}
+
+type nominatimAddress struct {
+	HouseNumber  string `json:"house_number"`
+	Road         string `json:"road"`
+	City         string `json:"city"`
+	Province     string `json:"province"`
+	Town         string `json:"town"`
+	Village      string `json:"village"`
+	Municipality string `json:"municipality"`
+	Hamlet       string `json:"hamlet"`
+	State        string `json:"state"`
+	Postcode     string `json:"postcode"`
+}
+
+// buildConciseAddress returns "house_number road, locality, state postcode".
+// It returns "" when street and locality are not both available so the caller
+// can fall back to the raw provider display_name.
+func buildConciseAddress(address nominatimAddress) string {
+	street := strings.TrimSpace(strings.Join(nonEmptyParts(address.HouseNumber, address.Road), " "))
+	if street == "" {
+		street = strings.TrimSpace(address.Road)
+	}
+	locality := firstNonEmptyValue(address.City, address.Town, address.Village, address.Municipality, address.Hamlet)
+	if street == "" || locality == "" {
+		return ""
+	}
+	region := firstNonEmptyValue(address.State, address.Province)
+	regionPostal := strings.TrimSpace(strings.Join(nonEmptyParts(region, address.Postcode), " "))
+	parts := []string{street, locality}
+	if regionPostal != "" {
+		parts = append(parts, regionPostal)
+	}
+	return strings.Join(parts, ", ")
+}
+
+func nonEmptyParts(values ...string) []string {
+	parts := make([]string, 0, len(values))
+	for _, value := range values {
+		if trimmed := strings.TrimSpace(value); trimmed != "" {
+			parts = append(parts, trimmed)
+		}
+	}
+	return parts
+}
+
+func firstNonEmptyValue(values ...string) string {
+	for _, value := range values {
+		if trimmed := strings.TrimSpace(value); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
 }

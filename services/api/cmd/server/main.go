@@ -16,6 +16,7 @@ import (
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/httpapi"
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/instagram"
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/store"
+	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/website"
 )
 
 func envOrDefault(key, fallback string) string {
@@ -44,6 +45,11 @@ func main() {
 		envOrDefault("NOMINATIM_USER_AGENT", "restaurant-pull-local-test-bench/0.1"),
 		"User-Agent used for Nominatim geocoding requests",
 	)
+	webUserAgent := flag.String(
+		"web-user-agent",
+		envOrDefault("WEB_USER_AGENT", "restaurant-pull-local-test-bench/0.1"),
+		"User-Agent used for external website and profile fetches",
+	)
 	flag.Parse()
 
 	catalog, err := fixtures.Load(*fixturesDir)
@@ -56,10 +62,17 @@ func main() {
 	}
 
 	fetcher := instagram.NewEmbedFetcher(*instagramUserAgent)
+	profileFetcher := instagram.NewProfileClient(*instagramUserAgent)
+	websiteFetcher := website.NewClient(*webUserAgent)
 	geocoder := geocode.NewNominatimClient(*nominatimURL, *nominatimUserAgent)
 	server := &http.Server{
-		Addr:              *addr,
-		Handler:           httpapi.NewHandler(httpapi.New(catalog, st, httpapi.WithFetcher(fetcher), httpapi.WithGeocoder(geocoder))),
+		Addr: *addr,
+		Handler: httpapi.NewHandler(httpapi.New(catalog, st,
+			httpapi.WithFetcher(fetcher),
+			httpapi.WithProfileFetcher(profileFetcher),
+			httpapi.WithWebsiteFetcher(websiteFetcher),
+			httpapi.WithGeocoder(geocoder),
+		)),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

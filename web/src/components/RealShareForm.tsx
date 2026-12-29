@@ -36,7 +36,8 @@ export function RealShareForm({ onSubmit, submitting }: RealShareFormProps) {
     <form className="card simulator-form" onSubmit={handleSubmit}>
       <p className="mock-note">
         Real Share fetches a public Instagram caption from its embed page, runs
-        deterministic caption-address extraction, and geocodes with
+        deterministic caption-address extraction, attempts linked-profile and
+        website fallbacks when needed, and geocodes with
         OpenStreetMap/Nominatim.
       </p>
 

@@ -15,7 +15,9 @@ import (
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/api"
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/fixtures"
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/geocode"
+	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/instagram"
 	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/store"
+	"github.com/Jack-Wiebe/restaurant-pull/services/api/internal/website"
 )
 
 const repoFixturesDir = "../../../../fixtures"
@@ -447,14 +449,20 @@ func TestRealSubmissionFetchExtractGeocodeSuccess(t *testing.T) {
 	}
 	wantStages := []api.StageName{
 		api.Capture, api.FetchCaption, api.ClassifyEvidence, api.ExtractCandidate,
+		api.FetchProfile, api.FetchWebsite, api.SearchNameCity,
 		api.ResolveRestaurant, api.Geocode, api.CreatePin,
 	}
 	if len(created.Stages) != len(wantStages) {
 		t.Fatalf("stages len = %d, want %d", len(created.Stages), len(wantStages))
 	}
 	for i, stage := range created.Stages {
-		if stage.Name != wantStages[i] || stage.Status != api.StageStatusSucceeded || stage.Source != api.ProvenanceReal {
-			t.Errorf("stage[%d] = %+v, want %q succeeded real", i, stage, wantStages[i])
+		wantStatus := api.StageStatusSucceeded
+		switch stage.Name {
+		case api.FetchProfile, api.FetchWebsite, api.SearchNameCity:
+			wantStatus = api.StageStatusSkipped
+		}
+		if stage.Name != wantStages[i] || stage.Status != wantStatus || stage.Source != api.ProvenanceReal {
+			t.Errorf("stage[%d] = %+v, want %q %q real", i, stage, wantStages[i], wantStatus)
 		}
 	}
 	wantExtraction := api.ExtractionResult{
@@ -700,5 +708,130 @@ func TestRealSubmissionPersistsAcrossRestart(t *testing.T) {
 	}
 	if len(list.Submissions) != 1 || list.Submissions[0].Id != created.Id || list.Submissions[0].Mode != api.SubmissionModeReal {
 		t.Errorf("restarted submissions = %+v", list.Submissions)
+	}
+}
+
+type fakeProfileFetcher struct {
+	profile instagram.Profile
+	err     error
+	calls   int
+	last    string
+}
+
+func (f *fakeProfileFetcher) FetchProfile(_ context.Context, handle string) (instagram.Profile, error) {
+	f.calls++
+	f.last = handle
+	return f.profile, f.err
+}
+
+type fakeWebsiteFetcher struct {
+	page  website.Page
+	err   error
+	calls int
+	last  string
+}
+
+func (f *fakeWebsiteFetcher) FetchPage(_ context.Context, rawURL string) (website.Page, error) {
+	f.calls++
+	f.last = rawURL
+	return f.page, f.err
+}
+
+func TestRealSubmissionTier1LinkedProfileResolves(t *testing.T) {
+	captionText := "One of the best steaks at @jssteakfrites #torontofoodies #torontorestaurants"
+	profileFetcher := &fakeProfileFetcher{profile: instagram.Profile{
+		Handle:   "jssteakfrites",
+		FullName: "J's Steak Frites",
+		PostCaptions: []string{
+			"We went to @jssteakfrites & they did not disappoint!\n\n📍577 College St.",
+		},
+	}}
+	geocoder := &fakeGeocoder{location: geocode.Location{
+		Latitude:       43.6552526,
+		Longitude:      -79.4130886,
+		DisplayName:    "J's, 577, College Street, Trinity-Bellwoods, Toronto, Ontario, M6G 1B2, Canada",
+		ConciseAddress: "577 College Street, Toronto, Ontario M6G 1B2",
+	}}
+	ts, _ := newTestServer(t, "",
+		WithProfileFetcher(profileFetcher),
+		WithGeocoder(geocoder),
+	)
+
+	resp, data := doJSONRequest(t, http.MethodPost, ts.URL+"/v1/submissions", api.CreateSubmissionRequest{
+		Payload: api.SharePayload{
+			Url:  strPtr("https://www.instagram.com/p/DhOpK6Yskz7/"),
+			Text: &captionText,
+		},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status = %d, want 201; body=%s", resp.StatusCode, data)
+	}
+	var created api.Submission
+	if err := json.Unmarshal(data, &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.Mode != api.SubmissionModeReal || created.Status != api.SubmissionStatusResolved {
+		t.Errorf("mode/status = %q/%q, want real/resolved", created.Mode, created.Status)
+	}
+	if created.Extraction == nil ||
+		created.Extraction.RestaurantName != "J's Steak Frites" ||
+		created.Extraction.Address != "577 College Street, Toronto, Ontario M6G 1B2" ||
+		created.Extraction.EvidenceTypeUsed != api.EvidenceTypeLinkedProfile ||
+		created.Extraction.Source != api.ProvenanceReal {
+		t.Errorf("extraction = %+v", created.Extraction)
+	}
+	if created.Pin == nil || created.Pin.Label != "J's Steak Frites" || created.Pin.Address != "577 College Street, Toronto, Ontario M6G 1B2" || created.Pin.Latitude != 43.6552526 {
+		t.Errorf("pin = %+v", created.Pin)
+	}
+	if profileFetcher.calls != 1 || profileFetcher.last != "jssteakfrites" {
+		t.Errorf("profile fetcher calls=%d last=%q", profileFetcher.calls, profileFetcher.last)
+	}
+	if geocoder.calls != 1 || !strings.Contains(strings.ToLower(geocoder.lastAddr), "577 college st") || !strings.Contains(strings.ToLower(geocoder.lastAddr), "toronto") {
+		t.Errorf("geocoder calls=%d lastAddr=%q", geocoder.calls, geocoder.lastAddr)
+	}
+	stageStatuses := map[api.StageName]api.StageStatus{}
+	for _, stage := range created.Stages {
+		stageStatuses[stage.Name] = stage.Status
+	}
+	if stageStatuses[api.FetchProfile] != api.StageStatusSucceeded ||
+		stageStatuses[api.FetchWebsite] != api.StageStatusSkipped ||
+		stageStatuses[api.SearchNameCity] != api.StageStatusSkipped {
+		t.Errorf("tier stages = %+v", created.Stages)
+	}
+	if len(created.EvidenceProfile) != 2 ||
+		created.EvidenceProfile[0] != api.EvidenceTypeCaption ||
+		created.EvidenceProfile[1] != api.EvidenceTypeLinkedProfile {
+		t.Errorf("evidenceProfile = %v", created.EvidenceProfile)
+	}
+}
+
+func TestRealSubmissionWebsiteTierUsesInjectedFetcher(t *testing.T) {
+	captionText := "Menu: https://restaurant.example/menu"
+	websiteFetcher := &fakeWebsiteFetcher{page: website.Page{
+		URL:   "https://restaurant.example/menu",
+		Title: "Some Place | Toronto",
+		Text:  "Visit Some Place at 123 Queen St W, Toronto, ON M5H 2N2",
+	}}
+	geocoder := &fakeGeocoder{location: geocode.Location{Latitude: 43.65, Longitude: -79.38, DisplayName: "123 Queen St W, Toronto, ON M5H 2N2"}}
+	ts, _ := newTestServer(t, "", WithWebsiteFetcher(websiteFetcher), WithGeocoder(geocoder))
+
+	resp, data := doJSONRequest(t, http.MethodPost, ts.URL+"/v1/submissions", api.CreateSubmissionRequest{
+		Payload: api.SharePayload{
+			Url:  strPtr("https://www.instagram.com/p/WebsiteHandler/"),
+			Text: &captionText,
+		},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status = %d, want 201; body=%s", resp.StatusCode, data)
+	}
+	var created api.Submission
+	if err := json.Unmarshal(data, &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.Status != api.SubmissionStatusResolved || created.Extraction == nil || created.Extraction.EvidenceTypeUsed != api.EvidenceTypeWebsite {
+		t.Errorf("submission = %+v", created)
+	}
+	if websiteFetcher.calls != 1 || websiteFetcher.last != "https://restaurant.example/menu" {
+		t.Errorf("website fetch calls=%d last=%q", websiteFetcher.calls, websiteFetcher.last)
 	}
 }

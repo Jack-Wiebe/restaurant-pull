@@ -11,15 +11,16 @@ import (
 )
 
 func TestNominatimGeocodeSuccessAndHeaders(t *testing.T) {
-	var gotPath, gotQuery, gotFormat, gotLimit, gotUA string
+	var gotPath, gotQuery, gotFormat, gotLimit, gotAddressDetails, gotUA string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPath = r.URL.Path
 		gotQuery = r.URL.Query().Get("q")
 		gotFormat = r.URL.Query().Get("format")
 		gotLimit = r.URL.Query().Get("limit")
+		gotAddressDetails = r.URL.Query().Get("addressdetails")
 		gotUA = r.Header.Get("User-Agent")
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`[{"lat":"40.730556","lon":"-74.002490","display_name":"Joe's Pizza, New York, NY"}]`))
+		_, _ = w.Write([]byte(`[{"lat":"40.730556","lon":"-74.002490","display_name":"Joe's, 7, Carmine Street, Greenwich Village, New York, New York, 10014, United States","address":{"house_number":"7","road":"Carmine Street","city":"New York","state":"New York","postcode":"10014"}}]`))
 	}))
 	defer server.Close()
 
@@ -33,8 +34,11 @@ func TestNominatimGeocodeSuccessAndHeaders(t *testing.T) {
 	if location.Latitude != 40.730556 || location.Longitude != -74.00249 {
 		t.Errorf("location = %+v", location)
 	}
-	if location.DisplayName != "Joe's Pizza, New York, NY" {
+	if location.DisplayName != "Joe's, 7, Carmine Street, Greenwich Village, New York, New York, 10014, United States" {
 		t.Errorf("DisplayName = %q", location.DisplayName)
+	}
+	if location.ConciseAddress != "7 Carmine Street, New York, New York 10014" {
+		t.Errorf("ConciseAddress = %q", location.ConciseAddress)
 	}
 	if gotPath != "/search" {
 		t.Errorf("path = %q, want /search", gotPath)
@@ -44,6 +48,9 @@ func TestNominatimGeocodeSuccessAndHeaders(t *testing.T) {
 	}
 	if gotFormat != "jsonv2" || gotLimit != "1" {
 		t.Errorf("format/limit = %q/%q", gotFormat, gotLimit)
+	}
+	if gotAddressDetails != "1" {
+		t.Errorf("addressdetails = %q, want 1", gotAddressDetails)
 	}
 	if gotUA != "restaurant-pull-test/0.1" {
 		t.Errorf("User-Agent = %q", gotUA)
@@ -173,5 +180,40 @@ func TestNewNominatimClientDefaults(t *testing.T) {
 	}
 	if client.MinInterval != time.Second {
 		t.Errorf("MinInterval = %v, want 1s", client.MinInterval)
+	}
+}
+
+func TestNominatimConciseAddressTownFallback(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`[{"lat":"43.6552526","lon":"-79.4130886","display_name":"J's, 577, College Street, Toronto, Ontario, M6G 1B2, Canada","address":{"house_number":"577","road":"College Street","town":"Toronto","province":"Ontario","postcode":"M6G 1B2"}}]`))
+	}))
+	defer server.Close()
+	client := NewNominatimClient(server.URL, "test")
+	client.HTTPClient = server.Client()
+	location, err := client.Geocode(context.Background(), "577 College St Toronto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if location.ConciseAddress != "577 College Street, Toronto, Ontario M6G 1B2" {
+		t.Errorf("ConciseAddress = %q, want concise Toronto address", location.ConciseAddress)
+	}
+}
+
+func TestNominatimConciseAddressFallsBackToDisplayName(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`[{"lat":"43.65","lon":"-79.38","display_name":"Some Place, 99 King St W, Toronto, ON"}]`))
+	}))
+	defer server.Close()
+	client := NewNominatimClient(server.URL, "test")
+	client.HTTPClient = server.Client()
+	location, err := client.Geocode(context.Background(), "Some Place Toronto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if location.ConciseAddress != "Some Place, 99 King St W, Toronto, ON" {
+		t.Errorf("ConciseAddress = %q, want display_name fallback", location.ConciseAddress)
+	}
+	if location.DisplayName != "Some Place, 99 King St W, Toronto, ON" {
+		t.Errorf("DisplayName = %q", location.DisplayName)
 	}
 }

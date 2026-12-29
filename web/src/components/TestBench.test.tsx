@@ -153,6 +153,7 @@ describe("TestBench", () => {
     ).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Real pin" })).toBeInTheDocument();
     expect(screen.getByText("Fetched caption from Instagram embed")).toBeInTheDocument();
+    expect(screen.getByText("fetch_profile")).toBeInTheDocument();
     expect(
       screen.getByText(/Lunch at Joe's Pizza, 7 Carmine St/),
     ).toBeInTheDocument();

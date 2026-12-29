@@ -80,7 +80,7 @@ export interface components {
         /** @enum {string} */
         PayloadType: "url" | "text" | "image" | "audio";
         /** @enum {string} */
-        EvidenceType: "caption" | "linked_profile" | "website" | "image" | "audio";
+        EvidenceType: "caption" | "linked_profile" | "website" | "image" | "audio" | "name_city_search";
         /** @enum {string} */
         SubmissionStatus: "queued" | "resolved" | "failed";
         /** @enum {string} */
@@ -88,7 +88,7 @@ export interface components {
         /** @enum {string} */
         Provenance: "mock" | "real";
         /** @enum {string} */
-        StageName: "capture" | "fetch_caption" | "classify_evidence" | "extract_candidate" | "resolve_restaurant" | "geocode" | "create_pin";
+        StageName: "capture" | "fetch_caption" | "classify_evidence" | "extract_candidate" | "fetch_profile" | "fetch_website" | "search_name_city" | "resolve_restaurant" | "geocode" | "create_pin";
         /** @enum {string} */
         StageStatus: "pending" | "succeeded" | "failed" | "skipped";
         /** @enum {string} */

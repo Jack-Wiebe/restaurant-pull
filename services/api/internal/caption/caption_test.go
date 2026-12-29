@@ -2,6 +2,7 @@ package caption
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -148,5 +149,78 @@ func TestExtractHandlesDuplicateWhitespaceAndLineBreaks(t *testing.T) {
 	}
 	if got.Address != "575 Henry St, Brooklyn, NY 11231" {
 		t.Errorf("Address = %q", got.Address)
+	}
+}
+
+func TestFindAddressCandidatesFullAndPartial(t *testing.T) {
+	text := "We went to @jssteakfrites & they did not disappoint!\n\n📍577 College St.\n\nThe steaks were perfect."
+	candidates := FindAddressCandidates(text)
+	if len(candidates) != 1 {
+		t.Fatalf("FindAddressCandidates() len = %d, want 1: %+v", len(candidates), candidates)
+	}
+	if candidates[0].Complete || candidates[0].Address != "577 College St" {
+		t.Errorf("candidate = %+v, want partial 577 College St", candidates[0])
+	}
+
+	full := FindAddressCandidates("Lunch at Joe's Pizza, 7 Carmine St, New York, NY 10014 — great.")
+	if len(full) != 1 || !full[0].Complete || full[0].Address != "7 Carmine St, New York, NY 10014" {
+		t.Errorf("full candidates = %+v", full)
+	}
+
+	both := FindAddressCandidates("Stop by Via Carota at 51 Grove St, New York, NY 10014, then try 577 College St.")
+	if len(both) < 2 {
+		t.Fatalf("both candidates = %+v, want full + partial", both)
+	}
+	if !both[0].Complete || both[0].Address != "51 Grove St, New York, NY 10014" {
+		t.Errorf("first candidate = %+v, want full Via Carota address", both[0])
+	}
+	hasPartial := false
+	for _, candidate := range both[1:] {
+		if !candidate.Complete && strings.HasPrefix(candidate.Address, "577 College St") {
+			hasPartial = true
+		}
+	}
+	if !hasPartial {
+		t.Errorf("missing partial candidate in %+v", both)
+	}
+}
+
+func TestFindAddressCandidatesIgnoresMetaDescriptionFalsePositive(t *testing.T) {
+	text := "22K Followers, 784 Following, 625 Posts - See Instagram photos and videos from J's Steak Frites (@jssteakfrites)"
+	if candidates := FindAddressCandidates(text); len(candidates) != 0 {
+		t.Errorf("FindAddressCandidates(meta) = %+v, want none", candidates)
+	}
+}
+
+func TestCityHintsFromHashtagsAndText(t *testing.T) {
+	hints := CityHints("One of the best steaks at @jssteakfrites #torontofoodies #torontorestaurants #torontolife")
+	if len(hints) == 0 || hints[0] != "toronto" {
+		t.Errorf("CityHints() = %v, want toronto first", hints)
+	}
+	for _, hint := range hints {
+		if hint == "torontofoodies" || hint == "torontorestaurants" {
+			t.Errorf("CityHints() kept unstripped hashtag: %v", hints)
+		}
+	}
+
+	hints = CityHints("Great dinner in Toronto tonight")
+	found := false
+	for _, hint := range hints {
+		if hint == "toronto" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("CityHints(text) = %v, want toronto", hints)
+	}
+}
+
+func TestExtractNameFromText(t *testing.T) {
+	got := ExtractNameFromText("Dinner at Joe's Pizza (Downtown), 7 Carmine St, New York, NY 10014")
+	if got != "Joe's Pizza" {
+		t.Errorf("ExtractNameFromText() = %q, want Joe's Pizza", got)
+	}
+	if got := ExtractNameFromText("No address in this text"); got != "" {
+		t.Errorf("ExtractNameFromText() = %q, want empty", got)
 	}
 }

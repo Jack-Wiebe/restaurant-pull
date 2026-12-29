@@ -27,14 +27,27 @@ const (
 )
 
 var (
-	streetSuffixes = `Street|St\.?|Avenue|Ave\.?|Road|Rd\.?|Boulevard|Blvd\.?|Drive|Dr\.?|Lane|Ln\.?|Way|Court|Ct\.?|Place|Pl\.?|Highway|Hwy\.?|Parkway|Pkwy\.?|Terrace|Ter\.?|Circle|Cir\.?|Trail|Trl\.?|Square|Sq\.?|Loop|Alley|Aly\.?`
+	streetSuffixes = `Street\b|St\b\.?|Avenue\b|Ave\b\.?|Road\b|Rd\b\.?|Boulevard\b|Blvd\b\.?|Drive\b|Dr\b\.?|Lane\b|Ln\b\.?|Way\b|Court\b|Ct\b\.?|Place\b|Pl\b\.?|Highway\b|Hwy\b\.?|Parkway\b|Pkwy\b\.?|Terrace\b|Ter\b\.?|Circle\b|Cir\b\.?|Trail\b|Trl\b\.?|Square\b|Sq\b\.?|Loop\b|Alley\b|Aly\b\.?`
 
 	addressPattern = regexp.MustCompile(
 		`(?i)(\d+[A-Za-z]?(?:-\d+)?\s+(?:[A-Za-z0-9][A-Za-z0-9.'’\- ]{0,55}?\s+)?(?:` + streetSuffixes + `)(?:\s+of\s+(?:the\s+)?[A-Za-z][A-Za-z.'’\- ]{0,45}?)?(?:\s+(?:N|S|E|W|NE|NW|SE|SW)\b\.?)?(?:\s+(?:Suite|Ste\.?|Unit|Apt\.?|#)\s*[A-Za-z0-9-]+)?)\s*,?\s+([A-Za-z][A-Za-z.'’\- ]{1,35}?)\s*,?\s+(` + usStates + `|` + caProvs + `)\b\.?\s*,?\s*(?:\d{5}(?:-\d{4})?|[A-Za-z]\d[A-Za-z][ -]?\d[A-Za-z]\d)\b`,
 	)
 
 	cuePattern = regexp.MustCompile(`(?i)\b(?:located\s+at|stop\s+by|eat\s+at|lunch\s+at|dinner\s+at|brunch\s+at|coffee\s+at|visiting|visit|trying|try|from|at)\b`)
+
+	partialAddressPattern = regexp.MustCompile(
+		`(?i)(\d+[A-Za-z]?(?:-\d+)?\s+(?:[A-Za-z0-9][A-Za-z0-9.'’\- ]{0,55}?\s+)?(?:` + streetSuffixes + `)(?:\s+of\s+(?:the\s+)?[A-Za-z][A-Za-z.'’\- ]{0,45}?)?(?:\s+(?:N|S|E|W|NE|NW|SE|SW)\b\.?)?(?:\s+(?:Suite|Ste\.?|Unit|Apt\.?|#)\s*[A-Za-z0-9-]+)?)`,
+	)
+
+	hashtagPattern     = regexp.MustCompile(`#([\p{L}\p{N}_]{2,})`)
+	capitalizedPattern = regexp.MustCompile(`\b([A-Z][a-z]{2,})\b`)
 )
+
+// AddressCandidate is a street address clue, either complete or partial.
+type AddressCandidate struct {
+	Address  string
+	Complete bool
+}
 
 // Extract parses the caption for a restaurant name and a supported address.
 func Extract(caption string) (Result, error) {
@@ -49,12 +62,8 @@ func Extract(caption string) (Result, error) {
 	}
 
 	for _, match := range matches {
-		addressStart := match[0]
-		street := strings.TrimSpace(normalized[match[2]:match[3]])
-		city := strings.TrimSpace(normalized[match[4]:match[5]])
-		region := strings.ToUpper(strings.TrimSpace(normalized[match[6]:match[7]]))
-		// Postal code follows the region group; recover it from the full match.
-		address := buildAddress(street, city, region, normalized[addressStart:match[1]])
+		addressStart := match[2]
+		address := addressFromMatch(normalized, match)
 
 		name := extractName(normalized[:addressStart])
 		if name == "" {
@@ -71,6 +80,136 @@ func Extract(caption string) (Result, error) {
 		return Result{}, ErrNoRestaurantName
 	}
 	return Result{}, ErrNoAddress
+}
+
+func addressFromMatch(normalized string, match []int) string {
+	street := strings.TrimSpace(normalized[match[2]:match[3]])
+	city := strings.TrimSpace(normalized[match[4]:match[5]])
+	region := strings.ToUpper(strings.TrimSpace(normalized[match[6]:match[7]]))
+	return buildAddress(street, city, region, normalized[match[0]:match[1]])
+}
+
+// FindAddressCandidates returns complete US/Canada addresses first, then
+// street-level partial addresses (for example "577 College St").
+func FindAddressCandidates(text string) []AddressCandidate {
+	normalized := normalizeCaption(text)
+	if normalized == "" {
+		return nil
+	}
+
+	fullMatches := addressPattern.FindAllStringSubmatchIndex(normalized, -1)
+	fullRanges := make([][2]int, 0, len(fullMatches))
+	candidates := make([]AddressCandidate, 0, len(fullMatches)+2)
+	seen := make(map[string]bool)
+
+	for _, match := range fullMatches {
+		address := addressFromMatch(normalized, match)
+		fullRanges = append(fullRanges, [2]int{match[2], match[1]})
+		key := strings.ToLower(address)
+		if !seen[key] {
+			seen[key] = true
+			candidates = append(candidates, AddressCandidate{Address: address, Complete: true})
+		}
+	}
+
+	for _, match := range partialAddressPattern.FindAllStringSubmatchIndex(normalized, -1) {
+		start, end := match[2], match[3]
+		if overlapsAny(start, end, fullRanges) {
+			continue
+		}
+		address := strings.TrimSpace(normalized[start:end])
+		address = strings.TrimRight(address, " ,.;:-")
+		address = strings.Join(strings.Fields(address), " ")
+		if address == "" {
+			continue
+		}
+		key := strings.ToLower(address)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		candidates = append(candidates, AddressCandidate{Address: address, Complete: false})
+	}
+	return candidates
+}
+
+func overlapsAny(start, end int, ranges [][2]int) bool {
+	for _, r := range ranges {
+		if start < r[1] && end > r[0] {
+			return true
+		}
+	}
+	return false
+}
+
+// ExtractNameFromText finds a restaurant name immediately before an address
+// candidate in arbitrary text (profile bio, website text, etc.).
+func ExtractNameFromText(text string) string {
+	normalized := normalizeCaption(text)
+	if normalized == "" {
+		return ""
+	}
+	if match := addressPattern.FindStringSubmatchIndex(normalized); match != nil {
+		return extractName(normalized[:match[2]])
+	}
+	if match := partialAddressPattern.FindStringSubmatchIndex(normalized); match != nil {
+		return extractName(normalized[:match[2]])
+	}
+	return ""
+}
+
+var cityHashtagSuffixes = []string{
+	"restaurants", "restaurant", "foodies", "foodie", "reviews", "review",
+	"guide", "food", "eats", "life", "blog", "gram", "scene", "spots", "spot",
+}
+
+var cityWordStoplist = map[string]bool{
+	"the": true, "this": true, "that": true, "best": true, "steak": true,
+	"steaks": true, "night": true, "halal": true, "dinner": true, "lunch": true,
+	"brunch": true, "trying": true, "michelin": true, "mexican": true, "one": true,
+	"follow": true, "finding": true, "great": true, "unlimited": true, "from": true,
+	"for": true, "with": true, "our": true, "their": true, "located": true,
+	"visit": true, "menu": true, "food": true, "restaurant": true,
+	"restaurants": true, "featured": true, "recommend": true, "spot": true,
+}
+
+// CityHints derives likely city/locality tokens from caption, profile, or page
+// text. Hashtag-derived hints are prioritized before capitalized words.
+func CityHints(texts ...string) []string {
+	seen := make(map[string]bool)
+	hints := make([]string, 0, 4)
+	add := func(value string) {
+		value = strings.ToLower(strings.TrimSpace(value))
+		value = strings.Trim(value, ".,;:!?()[]{}#")
+		if len([]rune(value)) < 4 || seen[value] || cityWordStoplist[value] {
+			return
+		}
+		seen[value] = true
+		hints = append(hints, value)
+	}
+
+	for _, text := range texts {
+		for _, match := range hashtagPattern.FindAllStringSubmatch(text, -1) {
+			token := strings.ToLower(match[1])
+			stripped := token
+			for _, suffix := range cityHashtagSuffixes {
+				if strings.HasSuffix(stripped, suffix) && len(stripped) > len(suffix) {
+					stripped = strings.TrimSuffix(stripped, suffix)
+					break
+				}
+			}
+			add(stripped)
+		}
+	}
+	for _, text := range texts {
+		for _, match := range capitalizedPattern.FindAllStringSubmatch(text, -1) {
+			add(match[1])
+		}
+	}
+	if len(hints) > 8 {
+		hints = hints[:8]
+	}
+	return hints
 }
 
 func normalizeCaption(caption string) string {

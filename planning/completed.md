@@ -27,3 +27,19 @@ Record tasks here only after the user confirms completion, grouped by phase when
 - **Outcome:** Updated `internal/caption` name cleanup to strip trailing balanced/unmatched parentheticals and surrounding separators while preserving interior parentheses; added regression tests for the Quetzal caption (`https://www.instagram.com/p/DgaqWb_B-O8/`) and parenthetical variants; added `TESTING.md` R11 regression smoke.
 - **Verification:** `go test ./internal/caption`, `go vet ./...`, `go test -count=1 ./...`, and `make test` passed; live Go API smoke on the reported URL resolved `Quetzal` with address `419 College St, Toronto, ON M5T 1T1` and a real geocoded pin; user confirmed "looks good".
 - **Follow-ups:** Linked-profile/`@handle` resolution remains in `planning/backlog.md`.
+
+### Task: Linked-profile / `@handle` 3-tier address resolution
+
+- **Classification:** feature
+- **Completed:** 2026-12-28
+- **Outcome:** Added anonymous 3-tier fallback for handle-only/website-linked posts: profile page/head/bio + profile embed caption scan with partial-address + city-hint geocoding, safe external website link scrape with HTML/JSON-LD address extraction, and Nominatim name/city top-result search. Added `fetch_profile`/`fetch_website`/`search_name_city` stages and `name_city_search` evidence type across OpenAPI/Go/TS; wired profile/website clients into API/server, updated web evidence list/hints, tests, glossary, TESTING and tracker.
+- **Verification:** `make test` passed (contract lint/codegen drift, all Go packages including caption/profile/website/realflow/httpapi tests, Vitest 7 files/28 tests, `tsc --noEmit`, `next build`); `go vet ./...` passed; live API smoke resolved `DhOpK6Yskz7` to `J's Steak Frites` via `linked_profile` and preserved `DgaqWb_B-O8` → `Quetzal` regression; user confirmed profile/caption extraction and tests worked, with only address display verbosity reported for follow-up bug fix.
+- **Follow-ups:** Concise address formatting bug task completed separately (below); parked native delivery spike and native-client contract follow-up remain in `planning/backlog.md`.
+
+### Task: Concise geocoded address formatting
+
+- **Classification:** bug
+- **Completed:** 2026-12-28
+- **Outcome:** Nominatim requests now include `addressdetails=1`; geocoder parses structured `address` fields (including US `state` and Canadian `province`) into `Location.ConciseAddress` formatted as `house_number road, locality, state postcode` with raw `display_name` fallback. Realflow uses concise address for tier-based `ExtractionResult.address` and `MapPin.address`; caption/fixture results unchanged; no contract/UI changes.
+- **Verification:** `make test` passed (contract lint/codegen drift, all Go packages, Vitest 7 files/28 tests, `tsc --noEmit`, `next build`); `go vet ./...` passed; live API smoke on `DhOpK6Yskz7` returned `J's Steak Frites` with extraction and pin address `577 College Street, Toronto, Ontario M6G 1B2`; regression `DgaqWb_B-O8` returned `Quetzal` with `419 College St, Toronto, ON M5T 1T1`; user confirmed "looks good".
+- **Follow-ups:** Future Google Maps adapter should populate the same concise-address field from Google `address_components`/formatted address and coordinates/optional place ID from Google geometry; old local stored submissions retain old strings until re-submitted.

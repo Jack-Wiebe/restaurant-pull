@@ -28,7 +28,7 @@ When installing this pack into a project that already has a `GLOSSARY.md`, do no
 - **Ingest** — the server endpoint/process that validates and accepts a submission.
 - **Submission** — our stored record for one share; avoids using bare “post”, which is overloaded with social posts and HTTP POST.
 - **Source post** — the original social post being shared (for example, an Instagram post or reel).
-- **Evidence type** — where useful information for resolution lives: `caption`, `linked_profile`, `website`, `image`, `audio`. Multiple evidence types may apply to one submission.
+- **Evidence type** — where useful information for resolution lives: `caption`, `linked_profile`, `website`, `image`, `audio`, `name_city_search`. Multiple evidence types may apply to one submission.
 - **Evidence profile** — the set of evidence types present in a submission; supports multiple labels and fallback paths.
 - **Evidence item** — a concrete artifact or field from a submission, such as caption text, a linked URL, a fixture image, or a fixture transcript.
 - **Extraction** — deriving structured fields or candidates from evidence items.
@@ -44,3 +44,8 @@ When installing this pack into a project that already has a `GLOSSARY.md`, do no
 - **Manual caption fallback** — caption text supplied by the user when automatic caption fetching fails or is skipped.
 - **Source / provenance** — whether a pipeline stage or result is fixture-derived mock data (`mock`) or produced from real input, logic, or external calls (`real`).
 - **Submission mode** — `mock` (all mock), `hybrid` (mix of mock and real), or `real` (all real) summary derived from stage/result provenance.
+- **Linked-profile resolution** — three-tier anonymous fallback used when a caption has no full address but mentions `@handle` or links a restaurant: tier 1 public profile/head/bio and profile-embed caption scan, tier 2 external website link scrape, tier 3 name/city search.
+- **Profile embed scan** — parsing the anonymous public profile embed page (`/<handle>/embed/`) for profile identity (such as `full_name`) and recent post captions that contain address clues.
+- **City hint** — city or locality token derived from caption text, hashtags, or profile text (for example `#torontofoodies` → `toronto`) used to disambiguate partial street addresses and name/city searches.
+- **Website scrape** — safely fetching external website links found in the profile bio/header or post caption and parsing visible text/JSON-LD for restaurant name and address clues.
+- **Name/city search** — tier 3 fallback querying free OpenStreetMap/Nominatim by restaurant name or handle plus city hints; accepts the top result when a name candidate exists.
