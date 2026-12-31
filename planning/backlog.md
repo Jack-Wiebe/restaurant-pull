@@ -4,6 +4,17 @@ All known unfinished work belongs here: phases, tasks, slices, ideas, and follow
 
 ## Standalone tasks and ideas
 
+- [ ] **Optimize Real Share resolution latency** (chore; parked 2026-12-31 for Windows Makefile feature)
+  - **Status:** In review — implementation, automated checks, race tests, and live timing smoke complete; awaiting user manual smoke confirmation.
+  - **Approved plan:** Behavior-preserving performance optimization of Real Share flow: parallelize independent network work (profile page+embed fetch, bounded multiple profile handle prefetch, bounded website/location page fetching, bounded Places unresolved-name plans), trim redundant OSM queries (alias-first Barbeque/Barbecue→BBQ, comma-component-first before combined string, dedupe variants; Dhdc OSM attempts ≤10 from 12), and add bounded in-memory TTL caches (web/profile/caption/Places 10 min, geocode 1 hour; failures not cached; defensive copies; `ClearCache` wired into `DELETE /v1/submissions` / Clear stored pins). Preserve all results, ordering, stage summaries, provenance, contract schemas, and Nominatim 1 req/sec limit.
+  - **Slices (all done):** Query-plan trimming; TTL cache package + client caches + ClearCache integration; bounded parallel network fetching; docs/tracker/final verification and live timing smoke.
+  - **Latest checkpoint:**
+    - Done: Query plan trims `Dhdc32ntHwc` OSM attempts from 12 to 10; added bounded TTL cache (`internal/cache`) with caption/profile/website/geocode/Places caches and `ClearCache` wired into `DELETE /v1/submissions`; parallelized profile page+embed, profile handle prefetch (cap 4), website initial/location pages (cap 3), and Places unresolved plans (cap 3) with deterministic output ordering; updated GLOSSARY/TESTING/tracker.
+    - Current state: In review; awaiting user manual smoke confirmation.
+    - Checks/tests run: `make test` passed (contract lint/codegen drift; all Go packages incl cache and concurrency tests; Vitest 9 files/37 tests; `tsc --noEmit`; `next build`); `go vet ./...` passed; `go test -race` passed for cache/instagram/realflow/website/geocode/places/httpapi; live keyless smoke passed with timings: `Dhdc32ntHwc` first 9.54s, repeat 3.00s (cache), after `DELETE /v1/submissions` 10.03s (caches cleared), same 5 pins/addresses; `DgSkZO7svba`, `CvAonmztJ8-`, `/lambosdeli/`, Df3, `DhOpK6Yskz7`, `DgaqWb_B-O8` regressions unchanged.
+    - Next action: User runs manual smoke R23 (repeat/cache/clear timing) plus R20/R21/R22 and prior regressions; report results, then confirm completion for `planning/completed.md` (user handles Git commit).
+    - Open decisions: none.
+
 - [ ] **Fix multi-name caption search and partial-address/author profile resolution** (bug; parked 2026-12-29 for optimization chore; follow-up work includes OSM aliases/GTA/Places optional fallback and Logs section)
   - **Status:** In review — implementation/checks/live keyless smoke complete; user moved to optimization before confirmation; changes uncommitted at optimization start.
   - **Done:** CityHints cleanup; fair name/city search with possessive/comma/BBQ aliases and Ontario/GTA fallback; result-name validation and unresolved reporting; post author metadata + conservative author profile inference; partial caption addresses; optional `internal/places` Google Places provider behind `GOOGLE_PLACES_API_KEY`/`-google-places-api-key`; copyable readable Logs section; GLOSSARY/TESTING/tracker updates.

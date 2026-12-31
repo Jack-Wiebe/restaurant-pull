@@ -75,6 +75,28 @@ Optional server config (flags or env):
 
 The Go API defaults to `-fixtures ../../fixtures -data data/submissions.json` when run from `services/api`. `make clean-local-data` removes the local persistence file so the test bench starts empty; the test bench's **Clear stored pins** button calls `DELETE /v1/submissions` to clear all stored mock and real submissions and the in-memory resolver caches while keeping fixtures. Resolver caches are process-local, bounded, TTL-based, and explicitly cleared on restart or Clear stored pins; they are not persisted to disk. The API binds to `127.0.0.1` only and has no auth; this is a local mock/experimental test bench, not a production service. Real Share mode accepts public Instagram post/reel URLs (caption fetch) and public profile URLs (direct profile evidence), and requires outbound network access to Instagram public embed/profile pages, external restaurant websites when tier 2 is used (including bounded same-site location pages), and OpenStreetMap/Nominatim. Anonymous profile access only; no session cookie/login is supported.
 
+## Windows support
+
+On Windows (`OS=Windows_NT`), the Makefile selects PowerShell equivalents so every target works from `cmd.exe` or PowerShell with GNU Make 3.81 and Windows PowerShell 5.1+. Prerequisites: GNU Make 3.81 (`make` on `PATH`), PowerShell (`powershell.exe`), Go, Node.js with `pnpm`, and Git (used for readable unified diffs in `contract-check.ps1`).
+
+- `scripts/contract-check.ps1` regenerates Go and TypeScript outputs into a temp directory and compares them with the committed files, printing the same success message as `scripts/contract-check.sh` and a readable diff on mismatch.
+- `scripts/dev.ps1` mirrors `scripts/dev.sh`: resolves `API_ADDR`/`WEB_HOST`/`WEB_PORT` defaults and overrides, builds the API to a temp directory, starts the API and `pnpm exec next dev` with `GO_API_URL`, prints both URLs, stops both process trees with `taskkill /T /F`, removes the temp directory, and propagates nonzero exit codes.
+- `clean-local-data` uses PowerShell `Remove-Item` when the file exists and succeeds when absent.
+- `make -n` on Windows lists the PowerShell recipes; `make OS= -n test` lists the Unix `.sh`/`rm -f` recipes so the Unix branch can be checked without a POSIX shell.
+- PowerShell script tests: `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/tests/ps-scripts.tests.ps1` (also runs as `ps-test` from `make test` on Windows only).
+
+### Windows manual smoke checklist
+
+| # | Action or command | Expected result | Result |
+|---|---|---|---|
+| W1 | On Windows from `cmd.exe`, run `make test` | Contract check, Go tests, PowerShell script tests, web tests/typecheck/build all pass and exit code is 0. | [ ] |
+| W2 | On Windows, run `make contract-check` | Prints `Generated Go and TypeScript API files match contracts/openapi.yaml.` and leaves tracked files unchanged. | [ ] |
+| W3 | On Windows, run `make -n test` and `make OS= -n test` | First lists PowerShell script commands; second lists the Unix `.sh`/`rm -f` commands. | [ ] |
+| W4 | On Windows, run `make dev`, then open `http://127.0.0.1:3000` and call `http://127.0.0.1:8080` | Both respond; Ctrl+C stops both processes and removes the temp directory. | [ ] |
+| W5 | On Windows, with `API_ADDR=127.0.0.1:8099` and `WEB_PORT=3100` set, run `make dev` | Servers bind to the overridden addresses and print matching URLs. | [ ] |
+| W6 | On Windows, run `make clean-local-data` with and without `services/api/data/submissions.json` | File is removed when present and exit code is 0 when absent. | [ ] |
+| W7 | On Unix, run `make -n test && make -n dev` | Commands still invoke `./scripts/contract-check.sh`, `./scripts/dev.sh`, and `rm -f`. | [ ] |
+
 ## Manual smoke-test checklist
 
 Run after starting `make dev` and opening `http://127.0.0.1:3000`.
